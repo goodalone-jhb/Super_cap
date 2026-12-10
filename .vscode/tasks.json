@@ -1,0 +1,59 @@
+{
+    "version": "2.0.0",
+    "options": {
+        "cwd": "${workspaceFolder}",
+        "env": {
+            "PATH": "D:/DevEnv/DevEnv/GNU-tools-for-STM32/bin;D:/mingw64/bin;${env:PATH}"
+        }
+    },
+    "tasks": [
+        {
+            "label": "STM32: 配置构建",
+            "type": "process",
+            "command": "C:/Program Files/CMake/bin/cmake.exe",
+            "args": [
+                "-S", "${workspaceFolder}",
+                "-B", "${workspaceFolder}/build/vscode",
+                "-G", "MinGW Makefiles",
+                "-DCMAKE_TOOLCHAIN_FILE=${workspaceFolder}/cmake/gcc-arm-none-eabi.cmake",
+                "-DCMAKE_MAKE_PROGRAM=D:/mingw64/bin/mingw32-make.exe",
+                "-DCMAKE_BUILD_TYPE=Debug"
+            ],
+            "problemMatcher": [],
+            "detail": "由烧录任务自动调用；首次配置 CMake 构建目录。"
+        },
+        {
+            "label": "STM32: 构建",
+            "type": "process",
+            "command": "C:/Program Files/CMake/bin/cmake.exe",
+            "args": ["--build", "${workspaceFolder}/build/vscode", "--parallel", "6"],
+            "dependsOn": "STM32: 配置构建",
+            "dependsOrder": "sequence",
+            "problemMatcher": "$gcc",
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            }
+        },
+        {
+            "label": "烧录并运行（ST-Link）",
+            "type": "process",
+            "command": "C:/Program Files/STMicroelectronics/STM32Cube/STM32CubeProgrammer/bin/STM32_Programmer_CLI.exe",
+            "args": [
+                "-c", "port=SWD", "freq=1000",
+                "-d", "${workspaceFolder}/build/vscode/Super_cap.elf",
+                "-v", "-rst"
+            ],
+            "dependsOn": "STM32: 构建",
+            "dependsOrder": "sequence",
+            "problemMatcher": [],
+            "group": "test",
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "clear": true
+            },
+            "detail": "先构建最新代码，再经 ST-Link/SWD 下载、校验并复位运行。"
+        }
+    ]
+}

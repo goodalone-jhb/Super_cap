@@ -1,0 +1,7 @@
+build
+mx.scratch
+!.settings
+!.project
+!.classpath
+!.gitignore
+*.tel

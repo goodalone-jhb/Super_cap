@@ -1,0 +1,351 @@
+#ifndef SUPERCAP_CONFIG_H
+#define SUPERCAP_CONFIG_H
+
+#define SC_PROFILE_BENCH 0       /* 台式电源低功率测试配置。 */
+#define SC_PROFILE_BATTERY_3S 1  /* 3S 锂电池正式配置。 */
+
+#ifndef SC_PROFILE
+#define SC_PROFILE SC_PROFILE_BATTERY_3S /* 当前使用的参数组：3S 电池、30 A 阈值、22 V 输出。 */
+#endif
+
+#if SC_PROFILE == SC_PROFILE_BENCH
+#define SC_INPUT_NOMINAL_VOLTAGE_V 10.0f /* 台式电源标称输入电压，仅作配置记录。 */
+#define SC_INPUT_CURRENT_LIMIT_A 1.0f   /* 正式软件输入限流值；电压诊断模式忽略。 */
+#define SC_OUTPUT_TARGET_VOLTAGE_V 22.0f /* 输出目标电压，过压保护也以此计算。 */
+#elif SC_PROFILE == SC_PROFILE_BATTERY_3S
+#define SC_INPUT_NOMINAL_VOLTAGE_V 11.1f /* 3S 电池标称电压，仅作配置记录。 */
+#define SC_INPUT_CURRENT_LIMIT_A 30.0f  /* 正式软件输入限流值。 */
+#define SC_OUTPUT_TARGET_VOLTAGE_V 22.0f /* 超级电容输出目标电压。 */
+#else
+#error Unsupported supercapacitor configuration profile
+#endif
+
+#ifndef SC_BENCH_VOLTAGE_ONLY_TEST
+#define SC_BENCH_VOLTAGE_ONLY_TEST 0 /* 1=仅电压闭环测试，0=恢复零点校准、电流环和过流保护。 */
+#endif
+#ifndef SC_LOAD_CAPABLE_PULSES
+#define SC_LOAD_CAPABLE_PULSES (SC_BENCH_VOLTAGE_ONLY_TEST == 0) /* 1=可变脉宽、允许连续电感电流的带载模式；0=原稀疏退磁测试模式。 */
+#endif
+#ifndef SC_HARDWARE_PWM_ENABLE
+#define SC_HARDWARE_PWM_ENABLE SC_LOAD_CAPABLE_PULSES /* 1=四管对角连续 PWM；0=回退旧软件启动的 Q3/Q5 单脉冲。 */
+#endif
+#define SC_POWER_PWM_FREQUENCY_HZ 100000UL /* 连续功率 PWM 频率，与 ADC 采样和 1kHz 控制环分别配置。 */
+#define SC_POWER_PWM_MAX_DUTY_PERMILLE 750UL /* 两个对角换流状态的最大占空比 75%。 */
+#define SC_POWER_PWM_MAX_CORRECTION_PERMILLE 150UL /* 电压/电流 PI 在理想前馈占空比上的最大正向修正。 */
+#define SC_POWER_PWM_MIN_WINDOW_NS 1100UL /* 小于此窗口的请求禁发，由电压积分逐步提高请求；避免死区吞掉极窄脉冲。 */
+#define SC_POWER_PWM_UPDATE_GUARD_NS 1500UL /* CCR 成对写入前距周期边界的最小裕量，避免两路跨不同更新事件。 */
+#define SC_POWER_PWM_PERIOD_TICKS (SC_TIMER_CLOCK_HZ / SC_POWER_PWM_FREQUENCY_HZ)
+#define SC_POWER_PWM_MAX_WINDOW_NS (1000000000ULL * SC_POWER_PWM_MAX_DUTY_PERMILLE / SC_POWER_PWM_FREQUENCY_HZ / 1000UL)
+#if SC_LOAD_CAPABLE_PULSES != 0
+#define SC_PULSE_SLOT_DIVIDER 2UL /* 带载模式每两个 ADC 槽最多允许一次脉冲，为 ISR 转换/执行延迟留出定时器复位时间。 */
+#else
+#define SC_PULSE_SLOT_DIVIDER 1UL /* 旧低能量模式保持逐 ADC 槽调度。 */
+#endif
+#if SC_BENCH_VOLTAGE_ONLY_TEST != 0
+#define SC_OUTPUT_RAMP_V_PER_S 0.5f /* 电压诊断模式的输出上升速度。 */
+#define SC_PULSE_WINDOW_NS 600UL /* 输入高侧单脉冲窗口，单位 ns。 */
+#define SC_TEST_PULSE_FRACTION_LIMIT 0.08f /* 电压诊断模式的最大脉冲请求。 */
+#else
+#define SC_OUTPUT_RAMP_V_PER_S 1.0f /* 正式模式的输出参考斜率。 */
+#if SC_LOAD_CAPABLE_PULSES != 0
+#define SC_PULSE_WINDOW_NS 10000UL /* 带载模式最大定时器脉冲窗口，单位 ns；实际 Vgs 脉宽还受死区、驱动延迟影响。 */
+#else
+#define SC_PULSE_WINDOW_NS 1100UL /* 正式模式的单脉冲窗口，单位 ns。 */
+#endif
+#define SC_TEST_PULSE_FRACTION_LIMIT 1.0f /* 正式模式允许的最大脉冲请求。 */
+#endif
+#define SC_PULSE_MIN_WINDOW_NS 1100UL /* 带载模式最小窗口；更小请求用最小窗口配合跳脉冲，避免窄脉冲被死区吞掉。 */
+#define SC_PULSE_BUSY_SKIP_SAMPLES 2UL /* 带载模式允许因 ISR 相位抖动跳过的忙周期数；持续忙仍按原定时器故障处理。 */
+#ifndef SC_POWER_STAGE_ENABLE
+#define SC_POWER_STAGE_ENABLE 1 /* 1=允许拨码开关启用功率级，0=仅采样诊断。 */
+#endif
+#ifndef SC_ENABLE_SWITCH_ACTIVE_HIGH
+#define SC_ENABLE_SWITCH_ACTIVE_HIGH 1 /* 1=拨码高电平为 ON，0=低电平为 ON。 */
+#endif
+#define SC_ALLOW_DEBUG_POWER 0 /* 1=允许调试器连接时运行功率级；建议保持 0。 */
+#define SC_INPUT_MIN_VOLTAGE_V 8.5f /* 允许启动和运行的最低输入电压。 */
+#define SC_INPUT_MAX_VOLTAGE_V 13.5f /* 允许启动和运行的最高输入电压。 */
+#define SC_CURRENT_HEADROOM_A 0.25f /* 电流环距离硬限流值的预留量。 */
+#define SC_INPUT_INRUSH_IGNORE_MS 100UL /* POWEN 打开后的输入母线预充时间；PWM 关闭，暂不按电流瞬态锁存故障。 */
+#define SC_OVERCURRENT_PAUSE_MS 5UL /* 普通正向超流后暂停后续功率脉冲的最短时间，可自动恢复。 */
+#define SC_CURRENT_RECOVERY_MARGIN_A 0.5f /* 平均电流低于限流阈值减此余量后才允许恢复脉冲。 */
+#define SC_SUSTAINED_OVERCURRENT_MS 100UL /* 暂停脉冲后平均电流仍连续超限达到此时间，关断输入路径并报故障 7。 */
+#define SC_SUSTAINED_OVERCURRENT_TICKS ((SC_CONTROL_FREQUENCY_HZ * SC_SUSTAINED_OVERCURRENT_MS + 999UL) / 1000UL) /* 持续超流确认周期数。 */
+#define SC_REVERSE_CURRENT_TRIP_A 0.5f /* 功率启用后用每控制周期平均电流判定反向，不按单个 ADC 点锁存。 */
+#define SC_REVERSE_CURRENT_CONFIRM_MS 5UL /* 平均反向电流连续超限确认时间，避免单点噪声误停。 */
+#define SC_REVERSE_CURRENT_CONFIRM_TICKS ((SC_CONTROL_FREQUENCY_HZ * SC_REVERSE_CURRENT_CONFIRM_MS + 999UL) / 1000UL) /* 确认控制周期数，向上取整。 */
+#define SC_OUTPUT_REGULATION_MARGIN_V 0.3f /* 目标电压与参考上限之间的保护余量。 */
+#define SC_OUTPUT_INHIBIT_MARGIN_V 0.1f /* 接近目标电压时禁止继续发脉冲的余量。 */
+#define SC_VOLTAGE_KP 0.25f /* 输出电压比例增益。 */
+#define SC_VOLTAGE_KI_PER_S 2.0f /* 输出电压积分增益，单位 1/s。 */
+#define SC_CURRENT_KP 0.5f /* 输入电流比例增益。 */
+#define SC_CURRENT_KI_PER_S 10.0f /* 输入电流积分增益，单位 1/s。 */
+#define SC_RAMP_TRACKING_WINDOW_V 0.1f /* 输出跟踪参考值的允许窗口。 */
+#define SC_REFERENCE_HYSTERESIS_V 0.025f /* 输出超过参考值时的停脉冲滞回。 */
+#define SC_MEASUREMENT_FILTER_ALPHA 0.2f /* 测量一阶滤波系数，范围 0 到 1。 */
+#define SC_STARTUP_SETTLE_MS 100UL /* ADC 启动自检前的模拟电路稳定等待时间。 */
+#define SC_ZERO_SETTLE_MS 2000UL /* 注入采样启动后等待后级稳定，再开始零点取平均；功率级保持关闭。 */
+#define SC_ZERO_CALIBRATION_DURATION_MS 1000UL /* 功率级关闭时的零点采样窗口；完成前不允许输出。 */
+#define SC_ZERO_CALIBRATION_SAMPLES ((SC_ADC_SAMPLE_FREQUENCY_HZ * SC_ZERO_CALIBRATION_DURATION_MS + 999UL) / 1000UL) /* 按采样频率推导样本数，默认约 1 秒。 */
+#ifndef SC_ZERO_VALIDATE_NOMINAL
+#define SC_ZERO_VALIDATE_NOMINAL 0 /* 0=使用实测零点（如 2631），1=额外检查是否接近标称 1.65 V。 */
+#endif
+#ifndef SC_ZERO_VALIDATE_SPREAD
+#define SC_ZERO_VALIDATE_SPREAD 0 /* 0=极差超限只记录、不阻止归零；1=极差超限锁存故障 4。 */
+#endif
+#define SC_ZERO_TOLERANCE_V 0.10f /* 仅 SC_ZERO_VALIDATE_NOMINAL=1 时用于标称零点偏差检查。 */
+#define SC_ZERO_MAX_SPREAD_COUNTS 12UL /* 零点 ADC 极差诊断阈值；是否阻止启动由 SC_ZERO_VALIDATE_SPREAD 决定。 */
+#define SC_SWITCH_DEBOUNCE_MS 50UL /* 拨码开关消抖时间。 */
+#define SC_POWER_SETTLE_MS 20UL /* 输入功率路径打开后的稳定等待时间。 */
+#define SC_BOOTSTRAP_MS 1UL /* 栅极驱动自举预充时间。 */
+#define SC_SAMPLE_TIMEOUT_MS 3UL /* ADC 采样超时保护阈值。 */
+#define SC_TELEMETRY_INTERVAL_MS 250UL /* 串口状态输出周期。 */
+#define SC_ADC_RAIL_MARGIN_COUNTS 5UL /* ADC 接近满量程或零点时的异常余量。 */
+#define SC_INPUT_DROP_THRESHOLD_V 1.0f /* 相邻控制周期输入电压突降超过此值即触发掉电事件。 */
+
+#define SC_CAN_ENABLE 1 /* 1=启动 CAN，周期上报状态并发送急停事件。 */
+#define SC_CAN_REPORT_IDENTIFIER 0x000UL /* 正常/急停统一标准帧 ID；总线中不要由其他发送节点复用。 */
+#define SC_CAN_STOP_IDENTIFIER SC_CAN_REPORT_IDENTIFIER /* 急停沿用同一 ID，通过数据标志区分。 */
+#define SC_CAN_STATUS_IDENTIFIER SC_CAN_REPORT_IDENTIFIER /* 周期状态沿用同一 ID，默认 10 Hz。 */
+#define SC_CAN_REPORT_DATA_LENGTH 8UL /* 电压、电流、标志、状态、故障码及序号，共 8 字节。 */
+#define SC_CAN_STATUS_INTERVAL_MS 100UL /* 周期状态上报间隔，默认 10 Hz；不是 ADC 采样周期。 */
+#define SC_CAN_VOLTAGE_SCALE 100.0f /* 输出电压编码为无符号 16 位，单位 0.01 V。 */
+#define SC_CAN_CURRENT_SCALE 100.0f /* 输入采样电流编码为有符号 16 位，单位 0.01 A。 */
+#define SC_CAN_STOP_VOLTAGE_V 100.0f /* 急停报文专用异常电压占位值，不是真实测量值。 */
+#define SC_CAN_STOP_CURRENT_A 100.0f /* 急停报文专用异常电流占位值，不参与控制和限流。 */
+#define SC_CAN_FLAG_MEASUREMENT_VALID 0x01U /* 位 0：零点校准完成且电压/电流测量有效。 */
+#define SC_CAN_FLAG_RUNNING 0x02U /* 位 1：功率级状态为 RUNNING。 */
+#define SC_CAN_FLAG_EMERGENCY_STOP 0x04U /* 位 2：急停/故障已锁存，接收端必须优先处理。 */
+#define SC_CAN_FLAG_CURRENT_LIMITED 0x08U /* 位 3：控制器正在限制输入电流。 */
+#define SC_CAN_FLAG_FAULT 0x10U /* 位 4：故障码非零。 */
+#define SC_CAN_KERNEL_CLOCK_HZ 170000000UL /* FDCAN PCLK1 输入时钟，外设 ClockDivider 固定为 1。 */
+#define SC_CAN_BITRATE_HZ 1000000UL /* Classic CAN 标称速率，接收端也须设为 1 Mbps。 */
+#define SC_CAN_NOMINAL_PRESCALER 10UL /* 时间量子分频；170MHz/10/(1+13+3)=1Mbps。 */
+#define SC_CAN_NOMINAL_SEG1 13UL /* 同步段后的第一时间段，采样点约 82.35%。 */
+#define SC_CAN_NOMINAL_SEG2 3UL /* 采样点后的第二时间段。 */
+#define SC_CAN_NOMINAL_SJW 3UL /* 重同步跳转宽度，不得大于 SEG2。 */
+#define SC_CAN_STOP_TIMEOUT_MS 100UL /* 掉电报文入队/确认的总等待上限，不阻塞主循环。 */
+
+#define SC_CONTROLLER_OUTPUT_MIN_V 0.0f /* 控制器参考电压下限。 */
+#define SC_CONTROLLER_FRACTION_MIN 0.0f /* 脉冲请求下限。 */
+#define SC_CONTROLLER_FRACTION_MAX 1.0f /* 正式模式脉冲请求上限。 */
+#define SC_VOLTAGE_INTEGRAL_INITIAL 0.0f /* 电压积分器初值。 */
+#define SC_CURRENT_INTEGRAL_INITIAL 1.0f /* 电流积分器初值。 */
+#define SC_PULSE_REQUEST_SCALE 65536.0f /* 浮点脉冲请求转换为 16 位累加器的比例。 */
+#define SC_PULSE_ACCUMULATOR_THRESHOLD 65536UL /* 脉冲累加器溢出阈值。 */
+
+#define SC_INDUCTANCE_H 0.0000047f /* 功率电感标称值。 */
+#define SC_INDUCTANCE_MIN_RATIO 0.7f /* 计算峰值时使用的最小电感比例。 */
+#if SC_LOAD_CAPABLE_PULSES != 0
+#define SC_ESTIMATED_PEAK_LIMIT_A 45.0f /* 最大窗口对应的理论电流增量预算，不是实测峰值限流；连续电流须叠加起始电流。输入限流仍为 30A。 */
+#else
+#define SC_ESTIMATED_PEAK_LIMIT_A 6.0f /* 原零电流起步测试脉冲的理论电流增量预算。 */
+#endif
+#define SC_PULSE_LEAD_NS 1500UL /* 输出低侧提前建立时间，单位 ns。 */
+#define SC_OUTPUT_LOW_LEAD_NS 200UL /* 输出低侧相对输入脉冲的提前量，单位 ns。 */
+#define SC_DRIVER_UNCERTAINTY_NS 300UL /* 驱动器传播延迟不确定量，单位 ns。 */
+#define SC_DEMAG_MIN_V 0.25f /* 退磁时间估算使用的最小电感电压。 */
+#define SC_DEMAG_TIME_MARGIN 2.0f /* 退磁时间安全倍数。 */
+#define SC_PULSE_QUIET_US 20UL /* 脉冲之间的额外静默时间。 */
+#ifndef SC_ISR_OVERRUN_FAULT_ENABLE
+#define SC_ISR_OVERRUN_FAULT_ENABLE 0 /* 0=中断耗时超预算仅统计，不停机；1=超预算锁存故障 9。 */
+#endif
+#define SC_ISR_BUDGET_PERCENT 90UL /* 中断耗时统计门槛；100kHz 时为 9us，默认超过此值不触发停机。 */
+
+#define SC_TIMER_CLOCK_HZ 170000000UL /* 定时器时钟频率。 */
+#define SC_PWM_FREQUENCY_HZ 100000UL /* PWM 定时器基础频率。 */
+#define SC_PWM_PRESCALER 0UL /* PWM 定时器预分频值。 */
+#define SC_PWM_PERIOD_TICKS (SC_TIMER_CLOCK_HZ / SC_PWM_FREQUENCY_HZ - 1UL) /* PWM 周期。 */
+#define SC_PWM_DEADTIME_DTG 85UL /* 高低侧死区寄存器值。 */
+#define SC_ADC_SAMPLE_FREQUENCY_HZ SC_PWM_FREQUENCY_HZ /* ADC 注入采样频率。 */
+#define SC_CONTROL_FREQUENCY_HZ 1000UL /* 电压/电流控制环频率。 */
+
+#define SC_ADC_REFERENCE_V 3.3f /* ADC 使用的 VREF+ 标称电压。 */
+#define SC_ADC_FULL_SCALE 4095UL /* 12 位 ADC 满量程码。 */
+#define SC_ADC_DIAGNOSTIC_SAMPLES 32UL /* ADC 启动诊断的有效平均样本数。 */
+#define SC_ADC_DIAGNOSTIC_TIMEOUT_MS 5UL /* ADC 单次诊断转换超时时间。 */
+#define SC_CURRENT_SHUNT_OHM 0.0005f /* 电流采样电阻阻值。 */
+#define SC_CURRENT_AMPLIFIER_GAIN 20.0f /* INA240 增益。 */
+#ifndef SC_CURRENT_POLARITY
+#define SC_CURRENT_POLARITY (-1.0f) /* -1=正向电流使 ADC 电压下降，+1=上升；同时影响换算与保护方向。 */
+#endif
+#define SC_CURRENT_ZERO_NOMINAL_V 1.65f /* INA240 零电流输出的标称电压。 */
+#define SC_INPUT_DIVIDER_TOP_OHM 100000.0f /* 输入电压采样分压上臂。 */
+#define SC_INPUT_DIVIDER_BOTTOM_OHM 24000.0f /* 输入电压采样分压下臂。 */
+#define SC_OUTPUT_DIVIDER_TOP_OHM 120000.0f /* 输出电压采样分压上臂。 */
+#define SC_OUTPUT_DIVIDER_BOTTOM_OHM 20000.0f /* 输出电压采样分压下臂。 */
+
+#define SC_FAULT_LED_CYCLE_MS 4000UL /* 故障码 LED 重复周期。 */
+#define SC_FAULT_LED_SLOT_MS 240UL /* 故障码每一闪的时间槽。 */
+#define SC_FAULT_LED_ON_MS 120UL /* 每个故障码脉冲的点亮时间。 */
+#define SC_STATUS_LED_BLINK_MS 500UL /* 正常待机时 LED 闪烁半周期。 */
+#define SC_TELEMETRY_BUFFER_SIZE 192UL /* 串口状态字符串缓冲区大小。 */
+#define SC_TELEMETRY_UART_TIMEOUT_MS 30UL /* 单次串口发送超时。 */
+#define SC_DISPLAY_MILLI_SCALE 1000.0f /* 浮点状态转毫单位时的比例。 */
+#define SC_DISPLAY_ZERO_SCALE 10.0f /* 零点状态转十分之一计数显示时的比例。 */
+
+#if (SC_TIMER_CLOCK_HZ % SC_PWM_FREQUENCY_HZ) != 0
+#error PWM frequency must divide the timer clock exactly
+#endif
+
+#if (SC_ADC_SAMPLE_FREQUENCY_HZ % SC_CONTROL_FREQUENCY_HZ) != 0
+#error Control frequency must divide the ADC sample frequency exactly
+#endif
+
+#if SC_ISR_BUDGET_PERCENT < 1 || SC_ISR_BUDGET_PERCENT > 95
+#error ADC ISR budget must be between one and 95 percent to retain timing margin
+#endif
+
+#if SC_ISR_OVERRUN_FAULT_ENABLE != 0 && SC_ISR_OVERRUN_FAULT_ENABLE != 1
+#error ISR overrun fault enable must be zero or one
+#endif
+
+#if SC_POWER_STAGE_ENABLE != 0 && SC_POWER_STAGE_ENABLE != 1
+#error SC_POWER_STAGE_ENABLE must be zero or one
+#endif
+
+#if SC_BENCH_VOLTAGE_ONLY_TEST != 0 && SC_BENCH_VOLTAGE_ONLY_TEST != 1
+#error SC_BENCH_VOLTAGE_ONLY_TEST must be zero or one
+#endif
+
+#if SC_LOAD_CAPABLE_PULSES != 0 && SC_LOAD_CAPABLE_PULSES != 1
+#error SC_LOAD_CAPABLE_PULSES must be zero or one
+#endif
+
+#if SC_HARDWARE_PWM_ENABLE != 0 && SC_HARDWARE_PWM_ENABLE != 1
+#error SC_HARDWARE_PWM_ENABLE must be zero or one
+#endif
+
+#if SC_HARDWARE_PWM_ENABLE != 0 && (SC_LOAD_CAPABLE_PULSES == 0 || SC_BENCH_VOLTAGE_ONLY_TEST != 0)
+#error Hardware PWM requires loaded operation with current control
+#endif
+
+#if SC_POWER_PWM_FREQUENCY_HZ < 1 || SC_TIMER_CLOCK_HZ % SC_POWER_PWM_FREQUENCY_HZ != 0
+#error Hardware PWM frequency must divide the timer clock
+#endif
+
+#if SC_POWER_PWM_MAX_DUTY_PERMILLE < 1 || SC_POWER_PWM_MAX_DUTY_PERMILLE > 800
+#error Hardware PWM duty limit must be between one and 800 permille
+#endif
+
+#if SC_POWER_PWM_MAX_CORRECTION_PERMILLE < 1 || SC_POWER_PWM_MAX_CORRECTION_PERMILLE > SC_POWER_PWM_MAX_DUTY_PERMILLE
+#error Hardware PWM correction must be positive and no greater than maximum duty
+#endif
+
+#if SC_POWER_PWM_MIN_WINDOW_NS >= SC_POWER_PWM_MAX_WINDOW_NS || SC_POWER_PWM_MIN_WINDOW_NS <= SC_PWM_DEADTIME_DTG * 1000000000ULL / SC_TIMER_CLOCK_HZ
+#error Hardware PWM minimum must exceed timer deadtime and remain below maximum
+#endif
+
+#if SC_POWER_PWM_UPDATE_GUARD_NS < 500 || SC_POWER_PWM_UPDATE_GUARD_NS * 2ULL * SC_POWER_PWM_FREQUENCY_HZ >= 1000000000ULL
+#error Hardware PWM update guard must leave a usable update interval
+#endif
+
+#if SC_LOAD_CAPABLE_PULSES != 0 && (SC_PULSE_MIN_WINDOW_NS < 1 || SC_PULSE_MIN_WINDOW_NS > SC_PULSE_WINDOW_NS)
+#error Loaded pulse minimum must be positive and must not exceed the maximum window
+#endif
+
+#if SC_PULSE_SLOT_DIVIDER < 1 || SC_PULSE_SLOT_DIVIDER > 10
+#error Pulse slot divider must be between one and ten
+#endif
+
+#if SC_PULSE_BUSY_SKIP_SAMPLES < 1 || SC_PULSE_BUSY_SKIP_SAMPLES > 10
+#error Busy pulse skip allowance must be between one and ten sample periods
+#endif
+
+#if (SC_PULSE_WINDOW_NS + SC_PULSE_LEAD_NS) * SC_ADC_SAMPLE_FREQUENCY_HZ >= SC_PULSE_SLOT_DIVIDER * 1000000000ULL
+#error Maximum pulse timer duration must fit within the divided ADC scheduling interval
+#endif
+
+#if SC_PULSE_WINDOW_NS * SC_TIMER_CLOCK_HZ / 1000000000ULL > (0xFFFFFFFFUL / 65536UL)
+#error Pulse request multiplication would overflow
+#endif
+
+#if SC_CAN_ENABLE != 0 && SC_CAN_ENABLE != 1
+#error SC_CAN_ENABLE must be zero or one
+#endif
+
+#if SC_ENABLE_SWITCH_ACTIVE_HIGH != 0 && SC_ENABLE_SWITCH_ACTIVE_HIGH != 1
+#error SC_ENABLE_SWITCH_ACTIVE_HIGH must be zero or one
+#endif
+
+#if SC_PULSE_LEAD_NS <= SC_OUTPUT_LOW_LEAD_NS
+#error Pulse lead must exceed the output low-side lead
+#endif
+
+#if SC_ZERO_CALIBRATION_SAMPLES < 2
+#error At least two zero-calibration samples are required
+#endif
+
+#if SC_ZERO_VALIDATE_NOMINAL != 0 && SC_ZERO_VALIDATE_NOMINAL != 1
+#error SC_ZERO_VALIDATE_NOMINAL must be zero or one
+#endif
+
+#if SC_ZERO_VALIDATE_SPREAD != 0 && SC_ZERO_VALIDATE_SPREAD != 1
+#error SC_ZERO_VALIDATE_SPREAD must be zero or one
+#endif
+
+#if SC_ZERO_SETTLE_MS < 1 || SC_ZERO_SETTLE_MS > 60000
+#error Zero-calibration settling time must be between one and 60000 milliseconds
+#endif
+
+#if SC_REVERSE_CURRENT_CONFIRM_MS < 1 || SC_REVERSE_CURRENT_CONFIRM_MS > 1000
+#error Reverse current confirmation time must be between one and 1000 milliseconds
+#endif
+
+#if SC_INPUT_INRUSH_IGNORE_MS < 1 || SC_INPUT_INRUSH_IGNORE_MS > 1000
+#error Input precharge interval must be between one and 1000 milliseconds
+#endif
+
+#if SC_OVERCURRENT_PAUSE_MS < 1 || SC_OVERCURRENT_PAUSE_MS > 1000
+#error Overcurrent pulse pause must be between one and 1000 milliseconds
+#endif
+
+#if SC_SUSTAINED_OVERCURRENT_MS < 1 || SC_SUSTAINED_OVERCURRENT_MS > 1000
+#error Sustained overcurrent timeout must be between one and 1000 milliseconds
+#endif
+
+#if SC_ZERO_CALIBRATION_DURATION_MS < 1 || SC_ZERO_CALIBRATION_DURATION_MS > 10000
+#error Zero-calibration window must be between one and 10000 milliseconds
+#endif
+
+#if SC_ZERO_CALIBRATION_SAMPLES > (0xFFFFFFFFULL / (SC_ADC_FULL_SCALE + 1ULL))
+#error Zero-calibration accumulator would overflow
+#endif
+
+#if SC_ADC_DIAGNOSTIC_SAMPLES < 1 || SC_ADC_DIAGNOSTIC_SAMPLES > 1024
+#error ADC diagnostic sample count must be between one and 1024
+#endif
+
+#if SC_CAN_STOP_IDENTIFIER > 0x7FFUL || SC_CAN_STATUS_IDENTIFIER > 0x7FFUL
+#error CAN standard identifier must fit in 11 bits
+#endif
+
+#if SC_CAN_STOP_IDENTIFIER != SC_CAN_STATUS_IDENTIFIER
+#error CAN emergency and status reports must use the same identifier
+#endif
+
+#if SC_CAN_REPORT_DATA_LENGTH != 8UL
+#error CAN report payload must contain eight bytes
+#endif
+
+#if SC_CAN_STATUS_INTERVAL_MS < 1
+#error CAN status interval must be positive
+#endif
+
+#if SC_CAN_NOMINAL_PRESCALER < 1 || SC_CAN_NOMINAL_PRESCALER > 512 || SC_CAN_NOMINAL_SEG1 < 2 || SC_CAN_NOMINAL_SEG1 > 256 || SC_CAN_NOMINAL_SEG2 < 2 || SC_CAN_NOMINAL_SEG2 > 128
+#error CAN nominal timing parameters are outside hardware limits
+#endif
+
+#if SC_CAN_NOMINAL_SJW < 1 || SC_CAN_NOMINAL_SJW > SC_CAN_NOMINAL_SEG2
+#error CAN SJW must be between one and SEG2
+#endif
+
+#if SC_CAN_KERNEL_CLOCK_HZ != (SC_CAN_BITRATE_HZ * SC_CAN_NOMINAL_PRESCALER * (1UL + SC_CAN_NOMINAL_SEG1 + SC_CAN_NOMINAL_SEG2))
+#error CAN nominal timing does not match the configured bitrate
+#endif
+
+#if SC_CAN_STOP_TIMEOUT_MS < 1
+#error CAN stop timeout must be positive
+#endif
+
+#endif

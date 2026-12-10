@@ -1,0 +1,128 @@
+#ifndef SUPERCAP_APP_H
+#define SUPERCAP_APP_H
+
+#include <stdint.h>
+
+typedef enum
+{
+    SC_STATE_CALIBRATING,
+    SC_STATE_DIAGNOSTIC,
+    SC_STATE_READY,
+    SC_STATE_POWER_WAIT,
+    SC_STATE_BOOTSTRAP,
+    SC_STATE_RUNNING,
+    SC_STATE_FAULT
+} SC_State;
+
+typedef enum
+{
+    SC_FAULT_NONE,
+    SC_FAULT_CONFIGURATION,
+    SC_FAULT_ADC,
+    SC_FAULT_SAMPLE_TIMEOUT,
+    SC_FAULT_ZERO_CALIBRATION,
+    SC_FAULT_INPUT_VOLTAGE,
+    SC_FAULT_OUTPUT_OVERVOLTAGE,
+    SC_FAULT_INPUT_OVERCURRENT,
+    SC_FAULT_REVERSE_CURRENT,
+    SC_FAULT_TIMING,
+    SC_FAULT_DEBUGGER,
+    SC_FAULT_SUPPLY,
+    SC_FAULT_CPU,
+    SC_FAULT_INPUT_POWER_LOSS
+} SC_Fault;
+
+typedef struct
+{
+    uint32_t state;
+    uint32_t fault;
+    uint32_t sample_count;
+    uint32_t pulse_count;
+    uint32_t current_limited;
+    uint32_t max_isr_cycles;
+    uint32_t switch_raw;
+    uint32_t switch_enabled;
+    uint32_t sd_high;
+    uint32_t input_power_loss;
+    uint32_t can_stop_pending; /* 掉电报文等待入队或发送确认。 */
+    uint32_t can_stop_sent; /* TXBTO 确认成功；不代表应用层已执行 stop。 */
+    uint32_t can_stop_error; /* 入队失败、发送取消、bus-off 或确认超时。 */
+    uint32_t can_started;
+    uint32_t can_bitrate_hz;
+    uint32_t can_stop_queued;
+    uint32_t can_last_error_code; /* 3=缺少总线 ACK。 */
+    uint32_t can_bus_off;
+    uint32_t can_tx_error_count;
+    uint32_t can_status_queued; /* 周期报文累计入队数，不代表接收确认。 */
+    uint32_t can_status_sent; /* 周期报文累计 TXBTO 成功数。 */
+    uint32_t can_status_errors; /* 周期报文发送错误/超时数。 */
+    uint32_t adc_input_current;
+    uint32_t adc_output_voltage;
+    uint32_t adc_input_voltage;
+    float zero_counts;
+    float input_v;
+    float output_v;
+    float input_a;
+    float reference_v;
+    float pulse_fraction;
+    uint32_t reverse_current_confirm_ticks; /* 功率启用时连续平均反向超限的控制周期数。 */
+    uint32_t input_inrush_active; /* POWEN 打开后的预充窗口，期间不允许 PWM。 */
+    uint32_t current_pause_active; /* 普通超流导致的可恢复停脉冲状态，不等于故障。 */
+    uint32_t current_limit_events; /* 普通超流暂停的累计触发次数。 */
+    uint32_t sustained_overcurrent_ticks; /* 连续平均超流控制周期数。 */
+    uint32_t last_isr_cycles; /* 最近一次完整执行的 ADC 中断主体耗时。 */
+    uint32_t isr_over_budget_count; /* ADC 中断主体超过统计预算的累计次数，默认不锁存故障。 */
+    uint32_t pulse_window_ns; /* 最近一次发出的定时器窗口；实际栅极有效导通时间更短。 */
+    uint32_t pulse_busy_skips; /* 前一个单脉冲仍执行时跳过的 ADC 发脉冲槽累计数。 */
+    uint32_t pwm_frequency_hz; /* 连续 PWM 模式下的定时器频率；不表示示波器实测频率。 */
+    uint32_t pwm_duty_permille; /* 最近成对提交的指令占空比，实际 Vgs 脉宽受死区影响。 */
+    uint32_t pwm_update_count; /* 连续模式 CCR 成对更新次数；pulse_count 此模式只记录启动次数。 */
+    uint32_t pwm_update_deferred; /* 距更新边界过近，CCR 写入推迟到下一 ADC 中断的次数。 */
+    uint32_t adc_sync_partial_events; /* ADC1/ADC2 注入序列分先后完成的次数；等待两路齐备后再处理。 */
+} SC_Status;
+
+extern volatile SC_Status g_supercap_status;
+extern volatile uint32_t g_supercap_fault;
+
+typedef struct
+{
+    uint32_t state;
+    uint32_t failed_step;
+    uint32_t vrefint_cal;
+    uint32_t adc1_vrefint;
+    uint32_t vref_mv_from_cal;
+    uint32_t adc1_pa0_short;
+    uint32_t adc1_pa0_long;
+    uint32_t adc2_pa0_long;
+    uint32_t pa0_mv_from_cal;
+    uint32_t gpioa_moder;
+    uint32_t gpioa_pupdr;
+    uint32_t adc_common_ccr;
+    uint32_t vrefbuf_csr;
+    uint32_t adc1_cfgr;
+    uint32_t adc1_cfgr2;
+    uint32_t adc1_gcomp;
+    uint32_t adc1_difsel;
+    uint32_t adc1_calfact;
+    uint32_t adc1_jsqr;
+    uint32_t adc1_smpr1;
+    uint32_t adc1_smpr2;
+    uint32_t adc2_cfgr;
+    uint32_t adc2_cfgr2;
+    uint32_t adc2_calfact;
+    uint32_t adc2_jsqr;
+    uint32_t zero_failure_flags;
+    uint32_t zero_min;
+    uint32_t zero_max;
+    uint32_t zero_average;
+} SC_ADCDiagnostic;
+
+extern volatile SC_ADCDiagnostic g_supercap_adc_diagnostic;
+
+void SuperCap_Init(void);
+void SuperCap_Process(void);
+void SuperCap_SafetyTick(void);
+void SuperCap_EmergencyStop(SC_Fault fault);
+uint32_t SuperCap_ADCInterrupt(void);
+
+#endif
