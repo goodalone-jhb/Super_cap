@@ -66,7 +66,7 @@ typedef struct
     float output_v;
     float input_a;
     float reference_v;
-    float pulse_fraction;
+    float pulse_fraction; /* Normalized total PWM duty request. */
     uint32_t reverse_current_confirm_ticks; /* 功率启用时连续平均反向超限的控制周期数。 */
     uint32_t input_inrush_active; /* POWEN 打开后的预充窗口，期间不允许 PWM。 */
     uint32_t current_pause_active; /* 普通超流导致的可恢复停脉冲状态，不等于故障。 */

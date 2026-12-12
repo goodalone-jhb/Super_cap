@@ -15,7 +15,7 @@ typedef struct
     float reference_v;
     float voltage_integral;
     float current_integral;
-    float pulse_fraction;
+    float pulse_fraction; /* Normalized total PWM duty request, not a correction above feedforward. */
     uint32_t current_limited;
 } SC_Controller;
 
@@ -29,6 +29,6 @@ void SC_ControllerReset(SC_Controller *controller, float output_v);
 void SC_ControllerStep(SC_Controller *controller, const SC_Measurement *measurement);
 uint32_t SC_PulseCooldownSamples(float input_v);
 SC_PulsePlan SC_PlanPulse(uint32_t request);
-uint32_t SC_HardwarePWMWindowTicks(uint32_t request, float input_v, float output_reference_v);
+uint32_t SC_HardwarePWMWindowTicks(uint32_t request);
 
 #endif

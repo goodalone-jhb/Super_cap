@@ -4,7 +4,7 @@
 
 当前默认启用 `SC_LOAD_CAPABLE_PULSES=1` 带载模式：最大定时器脉冲窗口为 `SC_PULSE_WINDOW_NS=10000` ns，不再强制等待原约 180us 的零电流退磁间隔。电压环请求映射为 1.1～10us 可变窗口；小于 1.1us 的请求采用最小窗口加跳脉冲，不会一启动就发满 10us。每两个 ADC 槽最多启动一个脉冲，为 ADC 转换和 ISR 延迟留出定时器停机裕量；实际重复频率取决于限流、参考电压禁发及上一脉冲是否完成，不能把 100kHz ADC 频率当作已测得的栅极频率。下文此前测试记录中的 1.1us、180us 和 6A 配置仅适用于旧模式。
 
-带载模式现默认启用 `SC_HARDWARE_PWM_ENABLE=1` 四管连续模式：TIM1/TIM8 以 `SC_POWER_PWM_FREQUENCY_HZ=100kHz` 同步输出两组互补 PWM。TIM1 使用 PWM2、TIM8 使用 PWM1，让 Q3（HIN1）与 Q5（LIN2）形成一个对角状态、Q4（LIN1）与 Q6（HIN2）形成另一个状态；相邻状态依赖定时器死区。理想前馈占空比为 `Vout_ref/(Vin+Vout_ref)`，原电压/电流 PI 请求再增加最多 `SC_POWER_PWM_MAX_CORRECTION_PERMILLE=150` 的传能修正，最终限制在 75%。ADC 仍 100kHz 采样，控制环仍 1kHz。定时器预装载成对更新，不在运行中强制更新；拨码 OFF、PWM 请求为零、过流暂停或故障会关掉 MOE/CEN。输出接近 22 V 时，PI 降低 PWM 请求进行恒压调节，不再用目标电压门槛整组停 PWM。
+带载模式现默认启用 `SC_HARDWARE_PWM_ENABLE=1` 四管连续模式：TIM1/TIM8 以 `SC_POWER_PWM_FREQUENCY_HZ=100kHz` 同步输出两组互补 PWM。TIM1 使用 PWM2、TIM8 使用 PWM1，让 Q3（HIN1）与 Q5（LIN2）形成一个对角状态、Q4（LIN1）与 Q6（HIN2）形成另一个状态；相邻状态依赖定时器死区。控制器以 `Vout_ref/(Vin+Vout_ref)` 作为占空比前馈，电压 PI 产生可正可负的修正，调制器直接输出总占空比，限制在 0～75%；输入电流 PI 对总占空比设上限。`SC_POWER_PWM_MAX_CORRECTION_PERMILLE=150` 限制正向 PI 修正。ADC 仍 100kHz 采样，控制环仍 1kHz。定时器预装载成对更新，不在运行中强制更新；拨码 OFF、PWM 请求为零、过流暂停或故障会关掉 MOE/CEN。输出接近 22 V 时，PI 降低总占空比进行恒压调节。
 
 带载模式下 Q4/Q6 与 Q3/Q5 交替工作，电感电流可连续。`SC_ESTIMATED_PEAK_LIMIT_A=45` 是配置校验的理论单周期电流增量预算，不是实测峰值或硬件保护；输入限流仍为 30A，实际电流峰值还须叠加上一周期电流。`pwm_duty_permille`、`pwm_update_count`、`pwm_update_deferred` 是软件提交值，不等于实测门极波形或输入峰值。连续模式尚未在功率板上验证，不代表已达到 22V/10Ω 带载能力。
 

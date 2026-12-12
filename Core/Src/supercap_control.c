@@ -51,7 +51,10 @@ void SC_ControllerStep(SC_Controller *controller, const SC_Measurement *measurem
 #else
     const float current_target = SC_INPUT_CURRENT_LIMIT_A - SC_CURRENT_HEADROOM_A;
     const float output_target = SC_OUTPUT_TARGET_VOLTAGE_V - SC_OUTPUT_REGULATION_MARGIN_V;
+    const float maximum_duty = (float)SC_POWER_PWM_MAX_DUTY_PERMILLE / 1000.0f;
     const float current_error = current_target - measurement->input_a;
+    float feedforward_duty;
+    float correction_limit;
     float voltage_error;
     float candidate_integral;
     float voltage_request;
@@ -67,16 +70,26 @@ void SC_ControllerStep(SC_Controller *controller, const SC_Measurement *measurem
 
     controller->current_integral = SC_Clamp(controller->current_integral +
         SC_CURRENT_KI_PER_S * current_error * step_s,
-        SC_CONTROLLER_FRACTION_MIN, SC_CONTROLLER_FRACTION_MAX);
+        SC_CONTROLLER_FRACTION_MIN, maximum_duty);
     current_request = SC_Clamp(controller->current_integral +
         SC_CURRENT_KP * current_error, SC_CONTROLLER_FRACTION_MIN,
-        SC_CONTROLLER_FRACTION_MAX);
+        maximum_duty);
+    feedforward_duty = (measurement->input_v > 0.0f) ?
+        controller->reference_v / (measurement->input_v + controller->reference_v) :
+        maximum_duty;
+    feedforward_duty = SC_Clamp(feedforward_duty, SC_CONTROLLER_FRACTION_MIN,
+        maximum_duty);
+    correction_limit = (float)SC_POWER_PWM_MAX_CORRECTION_PERMILLE / 1000.0f;
+    if (correction_limit > maximum_duty - feedforward_duty)
+    {
+        correction_limit = maximum_duty - feedforward_duty;
+    }
     voltage_error = controller->reference_v - measurement->output_v;
     candidate_integral = SC_Clamp(controller->voltage_integral +
         SC_VOLTAGE_KI_PER_S * voltage_error * step_s,
-        SC_CONTROLLER_FRACTION_MIN, SC_CONTROLLER_FRACTION_MAX);
-    voltage_request = SC_Clamp(SC_VOLTAGE_KP * voltage_error + candidate_integral,
-        SC_CONTROLLER_FRACTION_MIN, SC_CONTROLLER_FRACTION_MAX);
+        -feedforward_duty, correction_limit);
+    voltage_request = SC_Clamp(feedforward_duty + SC_VOLTAGE_KP * voltage_error +
+        candidate_integral, SC_CONTROLLER_FRACTION_MIN, maximum_duty);
 
     if ((voltage_request <= current_request) || (voltage_error < 0.0f))
     {
@@ -85,11 +98,11 @@ void SC_ControllerStep(SC_Controller *controller, const SC_Measurement *measurem
     else
     {
         controller->voltage_integral = SC_Clamp(current_request -
-            SC_VOLTAGE_KP * voltage_error, SC_CONTROLLER_FRACTION_MIN,
-            controller->voltage_integral);
+            feedforward_duty - SC_VOLTAGE_KP * voltage_error, -feedforward_duty,
+            correction_limit);
     }
 
-    voltage_request = SC_Clamp(SC_VOLTAGE_KP * voltage_error +
+    voltage_request = SC_Clamp(feedforward_duty + SC_VOLTAGE_KP * voltage_error +
         controller->voltage_integral, SC_CONTROLLER_FRACTION_MIN, current_request);
     if (measurement->input_a >= SC_INPUT_CURRENT_LIMIT_A)
     {
@@ -142,7 +155,7 @@ SC_PulsePlan SC_PlanPulse(uint32_t request)
     return plan;
 }
 
-uint32_t SC_HardwarePWMWindowTicks(uint32_t request, float input_v, float output_reference_v)
+uint32_t SC_HardwarePWMWindowTicks(uint32_t request)
 {
 #if SC_HARDWARE_PWM_ENABLE != 0
     if (request == 0UL)
@@ -153,18 +166,8 @@ uint32_t SC_HardwarePWMWindowTicks(uint32_t request, float input_v, float output
     {
         request = SC_PULSE_ACCUMULATOR_THRESHOLD;
     }
-    if ((input_v <= 0.0f) || (output_reference_v <= 0.0f))
-    {
-        return 0UL;
-    }
-    /* Four-switch non-inverting buck-boost alternates the Q3+Q5 charge
-     * vector and Q4+Q6 transfer vector. Ideal volt-second balance is
-     * D=Vout/(Vin+Vout); PI request adds bounded transfer-current margin. */
-    float ideal_duty = output_reference_v / (input_v + output_reference_v);
-    float correction = (float)request / (float)SC_PULSE_ACCUMULATOR_THRESHOLD *
-        ((float)SC_POWER_PWM_MAX_CORRECTION_PERMILLE / 1000.0f);
-    float duty = ideal_duty + correction;
     float maximum_duty = (float)SC_POWER_PWM_MAX_DUTY_PERMILLE / 1000.0f;
+    float duty = (float)request / (float)SC_PULSE_ACCUMULATOR_THRESHOLD;
     if (duty > maximum_duty)
     {
         duty = maximum_duty;
@@ -175,8 +178,6 @@ uint32_t SC_HardwarePWMWindowTicks(uint32_t request, float input_v, float output
     return (window >= minimum_ticks) ? window : 0UL;
 #else
     (void)request;
-    (void)input_v;
-    (void)output_reference_v;
     return 0UL;
 #endif
 }

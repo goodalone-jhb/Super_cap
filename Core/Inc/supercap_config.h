@@ -31,7 +31,7 @@
 #endif
 #define SC_POWER_PWM_FREQUENCY_HZ 100000UL /* 连续功率 PWM 频率，与 ADC 采样和 1kHz 控制环分别配置。 */
 #define SC_POWER_PWM_MAX_DUTY_PERMILLE 750UL /* 两个对角换流状态的最大占空比 75%。 */
-#define SC_POWER_PWM_MAX_CORRECTION_PERMILLE 150UL /* 电压/电流 PI 在理想前馈占空比上的最大正向修正。 */
+#define SC_POWER_PWM_MAX_CORRECTION_PERMILLE 150UL /* 电压 PI 相对理想前馈占空比的最大正向修正；负向可降至零占空比。 */
 #define SC_POWER_PWM_MIN_WINDOW_NS 1100UL /* 小于此窗口的请求禁发，由电压积分逐步提高请求；避免死区吞掉极窄脉冲。 */
 #define SC_POWER_PWM_UPDATE_GUARD_NS 1500UL /* CCR 成对写入前距周期边界的最小裕量，避免两路跨不同更新事件。 */
 #define SC_POWER_PWM_PERIOD_TICKS (SC_TIMER_CLOCK_HZ / SC_POWER_PWM_FREQUENCY_HZ)
@@ -82,8 +82,8 @@
 #define SC_OVERVOLTAGE_RECOVERY_MARGIN_V 0.3f /* 过压后恢复阈值低于过压阈值的回差。 */
 #define SC_OVERVOLTAGE_RECOVERY_DELAY_MS 500UL /* 输出降至恢复阈值以下后，连续等待此时间再重启。 */
 #define SC_OVERVOLTAGE_RECOVERY_V (SC_OUTPUT_OVERVOLTAGE_V - SC_OVERVOLTAGE_RECOVERY_MARGIN_V) /* 过压恢复电压阈值。 */
-#define SC_VOLTAGE_KP 0.25f /* 输出电压比例增益。 */
-#define SC_VOLTAGE_KI_PER_S 2.0f /* 输出电压积分增益，单位 1/s。 */
+#define SC_VOLTAGE_KP 0.25f /* 输出电压 PI 比例增益，作用于总占空比修正。 */
+#define SC_VOLTAGE_KI_PER_S 2.0f /* 输出电压 PI 积分增益，单位 1/s。 */
 #define SC_CURRENT_KP 0.5f /* 输入电流比例增益。 */
 #define SC_CURRENT_KI_PER_S 10.0f /* 输入电流积分增益，单位 1/s。 */
 #define SC_RAMP_TRACKING_WINDOW_V 0.1f /* 输出跟踪参考值的允许窗口。 */
@@ -134,7 +134,7 @@
 #define SC_CONTROLLER_FRACTION_MIN 0.0f /* 脉冲请求下限。 */
 #define SC_CONTROLLER_FRACTION_MAX 1.0f /* 正式模式脉冲请求上限。 */
 #define SC_VOLTAGE_INTEGRAL_INITIAL 0.0f /* 电压积分器初值。 */
-#define SC_CURRENT_INTEGRAL_INITIAL 1.0f /* 电流积分器初值。 */
+#define SC_CURRENT_INTEGRAL_INITIAL (SC_POWER_PWM_MAX_DUTY_PERMILLE / 1000.0f) /* 电流环初始允许总占空比，取最大占空比。 */
 #define SC_PULSE_REQUEST_SCALE 65536.0f /* 浮点脉冲请求转换为 16 位累加器的比例。 */
 #define SC_PULSE_ACCUMULATOR_THRESHOLD 65536UL /* 脉冲累加器溢出阈值。 */
 

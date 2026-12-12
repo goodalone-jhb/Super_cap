@@ -1154,8 +1154,7 @@ static void SC_StopHardwarePWM(void)
 
 static void SC_SchedulePulse(void)
 {
-    uint32_t window = SC_HardwarePWMWindowTicks(pulse_request,
-        g_supercap_status.input_v, g_supercap_status.reference_v);
+    uint32_t window = SC_HardwarePWMWindowTicks(pulse_request);
     uint32_t previous_mask = SC_EnterCritical();
     if ((g_supercap_fault != SC_FAULT_NONE) ||
         (g_supercap_status.state != SC_STATE_RUNNING) ||
