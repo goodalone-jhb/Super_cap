@@ -11,7 +11,7 @@
 #if SC_PROFILE == SC_PROFILE_BENCH
 #define SC_INPUT_NOMINAL_VOLTAGE_V 10.0f /* 台式电源标称输入电压，仅作配置记录。 */
 #define SC_INPUT_CURRENT_LIMIT_A 1.0f   /* 正式软件输入限流值；电压诊断模式忽略。 */
-#define SC_OUTPUT_TARGET_VOLTAGE_V 22.0f /* 输出目标电压，过压保护也以此计算。 */
+#define SC_OUTPUT_TARGET_VOLTAGE_V 22.0f /* 输出目标电压。 */
 #elif SC_PROFILE == SC_PROFILE_BATTERY_3S
 #define SC_INPUT_NOMINAL_VOLTAGE_V 11.1f /* 3S 电池标称电压，仅作配置记录。 */
 #define SC_INPUT_CURRENT_LIMIT_A 30.0f  /* 正式软件输入限流值。 */
@@ -69,19 +69,24 @@
 #define SC_INPUT_INRUSH_IGNORE_MS 100UL /* POWEN 打开后的输入母线预充时间；PWM 关闭，暂不按电流瞬态锁存故障。 */
 #define SC_OVERCURRENT_PAUSE_MS 5UL /* 普通正向超流后暂停后续功率脉冲的最短时间，可自动恢复。 */
 #define SC_CURRENT_RECOVERY_MARGIN_A 0.5f /* 平均电流低于限流阈值减此余量后才允许恢复脉冲。 */
-#define SC_SUSTAINED_OVERCURRENT_MS 100UL /* 暂停脉冲后平均电流仍连续超限达到此时间，关断输入路径并报故障 7。 */
-#define SC_SUSTAINED_OVERCURRENT_TICKS ((SC_CONTROL_FREQUENCY_HZ * SC_SUSTAINED_OVERCURRENT_MS + 999UL) / 1000UL) /* 持续超流确认周期数。 */
+#define SC_SUSTAINED_OVERCURRENT_MS 100UL /* 持续限流计数显示上限；达到后仍维持限流，不锁存停机。 */
+#define SC_SUSTAINED_OVERCURRENT_TICKS ((SC_CONTROL_FREQUENCY_HZ * SC_SUSTAINED_OVERCURRENT_MS + 999UL) / 1000UL) /* 限流持续时间遥测的饱和值。 */
 #define SC_REVERSE_CURRENT_TRIP_A 0.5f /* 功率启用后用每控制周期平均电流判定反向，不按单个 ADC 点锁存。 */
 #define SC_REVERSE_CURRENT_CONFIRM_MS 5UL /* 平均反向电流连续超限确认时间，避免单点噪声误停。 */
 #define SC_REVERSE_CURRENT_CONFIRM_TICKS ((SC_CONTROL_FREQUENCY_HZ * SC_REVERSE_CURRENT_CONFIRM_MS + 999UL) / 1000UL) /* 确认控制周期数，向上取整。 */
-#define SC_OUTPUT_REGULATION_MARGIN_V 0.3f /* 目标电压与参考上限之间的保护余量。 */
-#define SC_OUTPUT_INHIBIT_MARGIN_V 0.1f /* 接近目标电压时禁止继续发脉冲的余量。 */
+#ifndef SC_REVERSE_CURRENT_PROTECTION_ENABLE
+#define SC_REVERSE_CURRENT_PROTECTION_ENABLE 0 /* 0=反向电流只累计诊断计数，不锁存停机；1=恢复 fault 8 停机。 */
+#endif
+#define SC_OUTPUT_REGULATION_MARGIN_V 0.0f /* 输出闭环参考上限相对目标值的余量；0 表示按目标电压进入恒压调节。 */
+#define SC_OUTPUT_OVERVOLTAGE_V 23.0f /* 输出过压检测阈值；当前分压量程接近此值，触发计数会限制在 ADC 轨边界。 */
+#define SC_OVERVOLTAGE_RECOVERY_MARGIN_V 0.3f /* 过压后恢复阈值低于过压阈值的回差。 */
+#define SC_OVERVOLTAGE_RECOVERY_DELAY_MS 500UL /* 输出降至恢复阈值以下后，连续等待此时间再重启。 */
+#define SC_OVERVOLTAGE_RECOVERY_V (SC_OUTPUT_OVERVOLTAGE_V - SC_OVERVOLTAGE_RECOVERY_MARGIN_V) /* 过压恢复电压阈值。 */
 #define SC_VOLTAGE_KP 0.25f /* 输出电压比例增益。 */
 #define SC_VOLTAGE_KI_PER_S 2.0f /* 输出电压积分增益，单位 1/s。 */
 #define SC_CURRENT_KP 0.5f /* 输入电流比例增益。 */
 #define SC_CURRENT_KI_PER_S 10.0f /* 输入电流积分增益，单位 1/s。 */
 #define SC_RAMP_TRACKING_WINDOW_V 0.1f /* 输出跟踪参考值的允许窗口。 */
-#define SC_REFERENCE_HYSTERESIS_V 0.025f /* 输出超过参考值时的停脉冲滞回。 */
 #define SC_MEASUREMENT_FILTER_ALPHA 0.2f /* 测量一阶滤波系数，范围 0 到 1。 */
 #define SC_STARTUP_SETTLE_MS 100UL /* ADC 启动自检前的模拟电路稳定等待时间。 */
 #define SC_ZERO_SETTLE_MS 2000UL /* 注入采样启动后等待后级稳定，再开始零点取平均；功率级保持关闭。 */
@@ -102,6 +107,7 @@
 #define SC_TELEMETRY_INTERVAL_MS 250UL /* 串口状态输出周期。 */
 #define SC_ADC_RAIL_MARGIN_COUNTS 5UL /* ADC 接近满量程或零点时的异常余量。 */
 #define SC_INPUT_DROP_THRESHOLD_V 1.0f /* 相邻控制周期输入电压突降超过此值即触发掉电事件。 */
+#define SC_INPUT_RECOVERY_DELAY_MS 500UL /* 输入恢复到允许范围并连续稳定此时间后自动重启。 */
 
 #define SC_CAN_ENABLE 1 /* 1=启动 CAN，周期上报状态并发送急停事件。 */
 #define SC_CAN_REPORT_IDENTIFIER 0x000UL /* 正常/急停统一标准帧 ID；总线中不要由其他发送节点复用。 */
@@ -111,8 +117,6 @@
 #define SC_CAN_STATUS_INTERVAL_MS 100UL /* 周期状态上报间隔，默认 10 Hz；不是 ADC 采样周期。 */
 #define SC_CAN_VOLTAGE_SCALE 100.0f /* 输出电压编码为无符号 16 位，单位 0.01 V。 */
 #define SC_CAN_CURRENT_SCALE 100.0f /* 输入采样电流编码为有符号 16 位，单位 0.01 A。 */
-#define SC_CAN_STOP_VOLTAGE_V 100.0f /* 急停报文专用异常电压占位值，不是真实测量值。 */
-#define SC_CAN_STOP_CURRENT_A 100.0f /* 急停报文专用异常电流占位值，不参与控制和限流。 */
 #define SC_CAN_FLAG_MEASUREMENT_VALID 0x01U /* 位 0：零点校准完成且电压/电流测量有效。 */
 #define SC_CAN_FLAG_RUNNING 0x02U /* 位 1：功率级状态为 RUNNING。 */
 #define SC_CAN_FLAG_EMERGENCY_STOP 0x04U /* 位 2：急停/故障已锁存，接收端必须优先处理。 */
@@ -290,6 +294,10 @@
 
 #if SC_REVERSE_CURRENT_CONFIRM_MS < 1 || SC_REVERSE_CURRENT_CONFIRM_MS > 1000
 #error Reverse current confirmation time must be between one and 1000 milliseconds
+#endif
+
+#if SC_REVERSE_CURRENT_PROTECTION_ENABLE != 0 && SC_REVERSE_CURRENT_PROTECTION_ENABLE != 1
+#error SC_REVERSE_CURRENT_PROTECTION_ENABLE must be zero or one
 #endif
 
 #if SC_INPUT_INRUSH_IGNORE_MS < 1 || SC_INPUT_INRUSH_IGNORE_MS > 1000

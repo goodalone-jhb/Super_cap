@@ -45,11 +45,6 @@ void SC_ControllerStep(SC_Controller *controller, const SC_Measurement *measurem
         SC_TEST_PULSE_FRACTION_LIMIT);
     voltage_request = SC_Clamp(SC_VOLTAGE_KP * voltage_error + candidate_integral,
         SC_CONTROLLER_FRACTION_MIN, SC_TEST_PULSE_FRACTION_LIMIT);
-    if ((measurement->output_v >= output_target) ||
-        (measurement->output_v > controller->reference_v + SC_REFERENCE_HYSTERESIS_V))
-    {
-        voltage_request = SC_CONTROLLER_FRACTION_MIN;
-    }
     controller->voltage_integral = candidate_integral;
     controller->pulse_fraction = voltage_request;
     return;
@@ -96,9 +91,7 @@ void SC_ControllerStep(SC_Controller *controller, const SC_Measurement *measurem
 
     voltage_request = SC_Clamp(SC_VOLTAGE_KP * voltage_error +
         controller->voltage_integral, SC_CONTROLLER_FRACTION_MIN, current_request);
-    if ((measurement->output_v >= output_target) ||
-        (measurement->output_v > controller->reference_v + SC_REFERENCE_HYSTERESIS_V) ||
-        (measurement->input_a >= SC_INPUT_CURRENT_LIMIT_A))
+    if (measurement->input_a >= SC_INPUT_CURRENT_LIMIT_A)
     {
         voltage_request = SC_CONTROLLER_FRACTION_MIN;
     }

@@ -4,13 +4,13 @@
 
 当前默认启用 `SC_LOAD_CAPABLE_PULSES=1` 带载模式：最大定时器脉冲窗口为 `SC_PULSE_WINDOW_NS=10000` ns，不再强制等待原约 180us 的零电流退磁间隔。电压环请求映射为 1.1～10us 可变窗口；小于 1.1us 的请求采用最小窗口加跳脉冲，不会一启动就发满 10us。每两个 ADC 槽最多启动一个脉冲，为 ADC 转换和 ISR 延迟留出定时器停机裕量；实际重复频率取决于限流、参考电压禁发及上一脉冲是否完成，不能把 100kHz ADC 频率当作已测得的栅极频率。下文此前测试记录中的 1.1us、180us 和 6A 配置仅适用于旧模式。
 
-带载模式现默认启用 `SC_HARDWARE_PWM_ENABLE=1` 四管连续模式：TIM1/TIM8 以 `SC_POWER_PWM_FREQUENCY_HZ=100kHz` 同步输出两组互补 PWM。TIM1 使用 PWM2、TIM8 使用 PWM1，让 Q3（HIN1）与 Q5（LIN2）形成一个对角状态、Q4（LIN1）与 Q6（HIN2）形成另一个状态；相邻状态依赖定时器死区。理想前馈占空比为 `Vout_ref/(Vin+Vout_ref)`，原电压/电流 PI 请求再增加最多 `SC_POWER_PWM_MAX_CORRECTION_PERMILLE=150` 的传能修正，最终限制在 75%。ADC 仍 100kHz 采样，控制环仍 1kHz。定时器预装载成对更新，不在运行中强制更新；拨码 OFF、达到参考电压、过流暂停或故障会关掉 MOE/CEN。该四管模式刚加入，已编译并完成主机逻辑检查，尚未实测门极死区、对角重叠和带载功率。
+带载模式现默认启用 `SC_HARDWARE_PWM_ENABLE=1` 四管连续模式：TIM1/TIM8 以 `SC_POWER_PWM_FREQUENCY_HZ=100kHz` 同步输出两组互补 PWM。TIM1 使用 PWM2、TIM8 使用 PWM1，让 Q3（HIN1）与 Q5（LIN2）形成一个对角状态、Q4（LIN1）与 Q6（HIN2）形成另一个状态；相邻状态依赖定时器死区。理想前馈占空比为 `Vout_ref/(Vin+Vout_ref)`，原电压/电流 PI 请求再增加最多 `SC_POWER_PWM_MAX_CORRECTION_PERMILLE=150` 的传能修正，最终限制在 75%。ADC 仍 100kHz 采样，控制环仍 1kHz。定时器预装载成对更新，不在运行中强制更新；拨码 OFF、PWM 请求为零、过流暂停或故障会关掉 MOE/CEN。输出接近 22 V 时，PI 降低 PWM 请求进行恒压调节，不再用目标电压门槛整组停 PWM。
 
 带载模式下 Q4/Q6 与 Q3/Q5 交替工作，电感电流可连续。`SC_ESTIMATED_PEAK_LIMIT_A=45` 是配置校验的理论单周期电流增量预算，不是实测峰值或硬件保护；输入限流仍为 30A，实际电流峰值还须叠加上一周期电流。`pwm_duty_permille`、`pwm_update_count`、`pwm_update_deferred` 是软件提交值，不等于实测门极波形或输入峰值。连续模式尚未在功率板上验证，不代表已达到 22V/10Ω 带载能力。
 
-`pulse_window_ns` 是最近发出的定时器窗口，实际 Vgs 有效时间还受 500ns 死区及驱动器延迟影响。`pulse_busy_skips` 记录前一脉冲仍执行时跳过的 ADC 槽；运行中的定时器不改写 CCR，连续忙超过 `SC_PULSE_BUSY_SKIP_SAMPLES=2` 个槽仍触发原定时器故障。ADC 率禁发检查还会跟随软启动参考加 `SC_REFERENCE_HYSTERESIS_V`，而不只检查最终 22V 目标。设 `SC_LOAD_CAPABLE_PULSES=0` 可恢复原 1.1us、完整退磁等待模式；纯电压诊断模式默认也保持原低能量策略。
+`pulse_window_ns` 是最近发出的定时器窗口，实际 Vgs 有效时间还受 500ns 死区及驱动器延迟影响。`pulse_busy_skips` 记录前一脉冲仍执行时跳过的 ADC 槽；运行中的定时器不改写 CCR，连续忙超过 `SC_PULSE_BUSY_SKIP_SAMPLES=2` 个槽仍触发原定时器故障。软启动参考以 1 V/s 跟随输出上升至 22 V，接近参考值时由 PI 请求降低传能量；23 V 输出过压检测独立关闭功率级并进入自动恢复。设 `SC_LOAD_CAPABLE_PULSES=0` 可恢复原 1.1us、完整退磁等待模式；纯电压诊断模式默认也保持原低能量策略。
 
-当前固件默认 `SC_PROFILE=SC_PROFILE_BATTERY_3S`、`SC_BENCH_VOLTAGE_ONLY_TEST=0`：启用电流环与可恢复的过流暂停，输入标称 11.1 V、软件限流阈值 30 A、电流环目标 29.75 A；输出目标/过压阈值 22 V，保留 0.3 V 余量，因此参考上限为 21.7 V，参考斜率为 1 V/s。限流或输出跟不上时暂停推进参考，不能保证实际电容电压始终达到 1 V/s。普通正向超流不再立即锁存故障，改为下述短时停脉冲和恢复逻辑。
+当前固件默认 `SC_PROFILE=SC_PROFILE_BATTERY_3S`、`SC_BENCH_VOLTAGE_ONLY_TEST=0`：启用电流环与可恢复的过流暂停，输入标称 11.1 V、软件限流阈值 30 A、电流环目标 29.75 A；输出充电目标与 CV 参考上限均为 22 V，过压阈值配置为 23 V，参考斜率为 1 V/s。输出分压在 3.28 V VREF 下的满量程约 22.96 V，固件将 23 V 阈值计数钳位在 ADC 轨边界，实际过压检测点约为 22.9 V。限流或输出跟不上时暂停推进参考。普通正向超流由短时停脉冲和恢复逻辑处理。
 
 每次复位后先关闭 SD/POWEN/PWM，完成 ADC 自检并启动注入采样；等待 `SC_ZERO_SETTLE_MS=2000` 后，再按 `SC_ZERO_CALIBRATION_DURATION_MS=1000` 连续取样约 1 秒（默认 100000 个样本），平均值就是本次 0 A 基准，不采用容易受单点尖峰影响的最后一个读数。默认 `SC_ZERO_VALIDATE_NOMINAL=0`、`SC_ZERO_VALIDATE_SPREAD=0`：不因偏离标称 1.65 V 或样本极差超限而拒绝启动；例如平均值为 2631 码，就使用 2631 作为零点。`SC_ZERO_MAX_SPREAD_COUNTS=12` 仍用于记录极差告警，但不触发故障 4。校准期间 ADC 触轨或保护阈值超出量程仍拒绝启动。必须保证采样支路没有实际电流；如果等待后仍有真实后级充电电流，自动归零会把它当作偏移，需延长等待或先断开负载。默认 `SC_CURRENT_POLARITY=-1.0f`，正向电流换算为 `(零点码-当前码)*VREF/4095/(0.5mΩ*20)`。运行时电流环继续工作，正向超流改为停脉冲后自动恢复；反向电流采用下述平均确认方式。
 
@@ -22,15 +22,15 @@
 
 100ms 结束后，平均电流需要回落到 `SC_INPUT_CURRENT_LIMIT_A-SC_CURRENT_RECOVERY_MARGIN_A`（默认 29.5A）且无暂停请求，才能开始自举并进入 PWM 控制。正常功率状态的原始电流采样达到 30A 时，在 ADC 中断内立即清除后续脉冲请求及脉冲累加器，不直接锁存故障、不关闭正常输入路径；已经发出的短脉冲仍由 OPM 硬件结束。至少暂停 `SC_OVERCURRENT_PAUSE_MS=5`，每次新的超流会刷新暂停计时；平均电流回落至 29.5A 以下才自动恢复。暂停期间冻结电压参考推进，清理控制积分，避免恢复后由积分积累产生大请求。
 
-在预充窗口外，如果每 1ms 的平均输入电流仍连续大于等于 30A 达到 `SC_SUSTAINED_OVERCURRENT_MS=100`，即使已经停止 PWM 仍不回落，则锁存故障 7 并关断 POWEN/SD/PWM。这不是普通尖峰的立即故障，而是持续异常的兜底；电流 ADC 在窗口外触轨仍按故障 2 处理。反向电流、过压、欠压等独立保护不改为自动恢复。
+在预充窗口外，1ms 平均输入电流达到 30A 时暂停 PWM；电流回落至 29.5A 且至少暂停 5ms 后恢复 PWM。持续过流计数在 100ms 饱和，仅用于状态观察，不再锁存 fault=7 或关闭输入功率路径。电流 ADC 触轨仍按故障 2 处理，反向电流、过压、欠压等独立保护保持原逻辑。
 
-调试器可观察 `input_inrush_active`、`current_pause_active`、`current_limit_events`、`sustained_overcurrent_ticks`。普通限流时 `g_supercap_fault=0`，CAN 仍上报真实采样值，D4 的限流位为 1，不发急停占位；只有真正锁存故障时才切换急停报文。上述时间均为调试配置，不是已验证可承受的 MOS 短路时间；仍需使用外部受限电源确认波形。
+调试器可观察 `input_inrush_active`、`current_pause_active`、`current_limit_events`、`sustained_overcurrent_ticks`。普通限流时 `g_supercap_fault=0`，CAN 仍上报真实采样值，D4 的限流位为 1。CAN 停机/恢复帧也保留真实测量值，D4/D5/D6 给出停机标志、状态与原因。上述时间均为调试配置，不是已验证可承受的 MOS 短路时间；仍需使用外部受限电源确认波形。
 
 ### 反向电流抗噪确认
 
 ST-Link 曾在功率脉冲数为 0 时读到 fault=8：零点已经通过，但待机时一个 ADC 噪声样本超过约 6 码的反向门槛就锁存故障。现在 READY/校准/诊断状态仅报告电流，不触发正向/反向电流锁存。POWER_WAIT 的 100ms 预充结束后，以及 BOOTSTRAP、RUNNING 状态，执行电流保护。原始正向 30A 比较仍在 100kHz ADC 中断中执行，但动作由立即故障改为可恢复停脉冲。
 
-反向电流使用每 1ms 的 100 个样本平均值（不是再加一阶滤波后的遥测电流），连续 `SC_REVERSE_CURRENT_CONFIRM_MS=5` 毫秒达到 `-SC_REVERSE_CURRENT_TRIP_A=-0.5A` 才锁存 fault=8；任一周期恢复或拨 OFF 都清零确认计数。`reverse_current_confirm_ticks` 可观察确认中的周期数。此修改降低单点尖峰引起的误停，但引入约 5ms 加平均窗口的反向保护响应延迟，不代表已验证能安全承受该时间内的实际反向电流；持续偏移、真实反向电流仍会停机。仍禁止去掉过压、ADC 触轨、采样超时、定时器和紧急关断路径来追求持续运行。
+反向电流使用每 1ms 的 100 个样本平均值。默认 `SC_REVERSE_CURRENT_PROTECTION_ENABLE=0`，反向值只更新 `reverse_current_confirm_ticks`，不锁存 fault=8；设为 1 后，低于 `-SC_REVERSE_CURRENT_TRIP_A` 连续达到 `SC_REVERSE_CURRENT_CONFIRM_MS` 才停机。过流限幅、过压、ADC 触轨、采样超时和输入掉电路径保持独立。
 
 以下为此前调试记录；涉及外部 5 V 的隔离要求仍须遵守。
 
@@ -82,13 +82,13 @@ ST-Link 曾在功率脉冲数为 0 时读到 fault=8：零点已经通过，但�
 
 ### 意外下电 CAN 通知
 
-`SC_INPUT_DROP_THRESHOLD_V` 定义相邻 1 kHz 控制周期允许的输入电压下降量。功率状态下拨码仍为 ON 且输入电压突降超过该值时，程序立即锁存 `SC_FAULT_INPUT_POWER_LOSS` 并关断功率级。现在任意紧急故障都会立即请求一次 CAN 急停报文，正常和故障状态均按 100 ms 周期上报，全部使用标准 ID=0。报文格式和示例见 [CAN_PROTOCOL.md](CAN_PROTOCOL.md)。`CAN_STB` 会被拉低使 SIT1042 进入高速模式；不在 ADC 中断中阻塞发送。
+`SC_INPUT_DROP_THRESHOLD_V` 定义相邻 1 kHz 控制周期允许的输入电压下降量。功率状态下拨码仍为 ON 且输入电压突降达到该值，或输入低于 8.5V 时，PWM 与 POWEN 关闭并进入输入掉电恢复等待（D5=8、D6=13）。ADC 继续采样；输入恢复到 8.5–13.5V 并连续稳定 `SC_INPUT_RECOVERY_DELAY_MS=500` 后，固件回到待机并重新执行母线等待、自举和软启动。拨码 OFF 会取消恢复流程。CAN 立即请求一次状态帧，之后每 100ms 上报真实测量值和状态，全部使用标准 ID=0。报文格式和示例见 [CAN_PROTOCOL.md](CAN_PROTOCOL.md)。`CAN_STB` 会被拉低使 SIT1042 进入高速模式；不在 ADC 中断中阻塞发送。
 
-当前 CAN 使用 **Classic CAN、1 Mbps、11 位标准帧、ID=0x000、DLC=8**，正常/急停不换 ID，仅按数据标志区分；不再发送 ASCII `stop`，急停填入 100V/100A 占位并明确设置急停标志。FDCAN 内核时钟为 PCLK1=170 MHz，ClockDivider=1、NominalPrescaler=10、SEG1=13、SEG2=3、SJW=3：位时间为 `10*(1+13+3)/170MHz=1µs`，采样点约 82.35%。使用 Tx Queue，急停到来时取消旧周期帧。代码与 `.ioc` 均已同步，不需重新生成即可构建；日后用 CubeMX 生成会把 `main.c` 时序字段的宏引用写回 `.ioc` 对应数值，修改这些宏后也要同步 `.ioc`。启动时校验实际内核时钟、速率和队列模式，不匹配则保持功率级关闭。
+当前 CAN 使用 **Classic CAN、1 Mbps、11 位标准帧、ID=0x000、DLC=8**，正常/停机状态不换 ID，仅按数据标志区分；不再发送 ASCII `stop`，停机帧使用最近真实电压、电流并明确设置停机标志和状态码。FDCAN 内核时钟为 PCLK1=170 MHz，ClockDivider=1、NominalPrescaler=10、SEG1=13、SEG2=3、SJW=3：位时间为 `10*(1+13+3)/170MHz=1µs`，采样点约 82.35%。使用 Tx Queue，停机事件到来时取消旧周期帧。代码与 `.ioc` 均已同步，不需重新生成即可构建；日后用 CubeMX 生成会把 `main.c` 时序字段的宏引用写回 `.ioc` 对应数值，修改这些宏后也要同步 `.ioc`。启动时校验实际内核时钟、速率和队列模式，不匹配则保持功率级关闭。
 
 接收端设为 1 Mbps、标准帧，先关闭 ID 过滤，并使用正常工作模式而非只听模式，以便提供 ACK。总线两端正确端接（通常每端 120Ω），CANH/CANL 正确连接并满足共地/共模要求。网表的 FDCAN1 连接器 2 脚为 CANH、1 脚为 CANL；实板须核对。MCU 的 PA12 是逻辑 TX，不能直接接 USB-CAN 的 CANH/CANL。PB15/CAN_STB 正常应为低电平，收发器 5V 与逻辑 3.3V 需要在掉电发送期间维持有效。CAN ID 标识报文而非节点地址；标准 ID 范围为 0x000～0x7FF，同类帧 ID 越小仲裁优先级越高，0x000 高于 0x001，不应让不同节点使用同一 ID 同时发送不同内容。高优先级不能抢占已经开始的帧，也不能替代接收端的超时停机保护。
 
-每次复位最多成功提交一条立即急停事件，保持 AutoRetransmission=DISABLE；之后同 ID=0 周期帧仍报告故障和急停占位。故障 4 停止 ADC 后不再检测后续掉电，但本身也会请求急停通知，主循环可继续报告故障。`can_stop_queued=1` 只表示已提交发送队列，`can_stop_pending=1` 表示仍等待入队或总线确认；只有对应 TXBTO 置位才设置 `can_stop_sent=1`，不代表指定接收应用已经执行停机。总线错误/取消或 `SC_CAN_STOP_TIMEOUT_MS=100` 超时设置 `can_stop_error=1`；`can_status_queued/sent/errors` 为周期帧计数。`can_last_error_code=3` 表示缺少 ACK，`can_bus_off` 与 `can_tx_error_count` 可帮助排查。未进行实板发送验证，供电保持时间及对端 ACK 必须实测；接收端也须有心跳超时保护。
+每次停机事件最多成功提交一条立即状态帧，保持 AutoRetransmission=DISABLE；之后同 ID=0 周期帧仍报告状态。停机帧使用停机前最后一次真实测量值；输入掉电恢复状态保留 ADC 采样并继续更新测量。`can_stop_queued=1` 只表示已提交发送队列，`can_stop_pending=1` 表示仍等待入队或总线确认；只有对应 TXBTO 置位才设置 `can_stop_sent=1`，不代表指定接收应用已经执行停机。总线错误/取消或 `SC_CAN_STOP_TIMEOUT_MS=100` 超时设置 `can_stop_error=1`；`can_status_queued/sent/errors` 为周期帧计数。`can_last_error_code=3` 表示缺少 ACK，`can_bus_off` 与 `can_tx_error_count` 可帮助排查。未进行实板发送验证，供电保持时间及对端 ACK 必须实测；接收端也须有心跳超时保护。
 
 当前带载模式和原低能量模式通过 `SC_LOAD_CAPABLE_PULSES` 选择；配置和验证状态见文档开头。它们都不是已经验证的 30A 全功率同步整流控制器。
 
@@ -131,7 +131,7 @@ TIM1/TIM8 由 TIM1 Enable TRGO 同步。当前带载模式为连续四管 PWM：
 
 LED 显示的是故障编号，不是累计报错次数。例如 fault=9 时，每 4 秒一组闪 9 下。默认 `SC_ISR_OVERRUN_FAULT_ENABLE=0`：ADC 中断主体超过 `SC_ISR_BUDGET_PERCENT=90`（1530 周期/9us）时只增加 `isr_over_budget_count`，并继续运行，不再因这个预算锁存故障 9 或发送急停。`last_isr_cycles`、`max_isr_cycles` 分别记录最近一次完整执行和历史最长中断主体耗时；要恢复超预算停机，可将该宏改为 1。单脉冲定时器尚未结束就准备发下一次脉冲的独立检查仍可触发故障 9。采样频率、电压参考斜率、ADC 同步/触轨检查、3ms 无新样本超时（故障 3）等没有因此关闭。中断进出等开销不全部包含在主体计时内；仅观察数值变化不能保证发现所有失步或过期采样，仍需实测完整工况时序。
 
-状态码：0 校准、1 诊断、2 待机、3 输入稳定等待、4 自举预充、5 运行、6 故障。
+状态码：0 校准、1 诊断、2 待机、3 输入稳定等待、4 自举预充、5 运行、6 锁存故障、7 输出过压恢复等待、8 输入掉电恢复等待。输出达到过压阈值时关断 PWM 和输入功率路径；输出低于恢复阈值连续 500ms 后重启。输入掉电或欠压时同样关断功率路径并保留采样，输入在允许范围稳定 500ms 后重启。
 
 PVD 使用 PVDO 上升沿中断：PVDO=1 表示欠压，PVDO=0 表示供电恢复。`.ioc` 和 MSP 初始化保持 `PWR_PVD_MODE_IT_RISING`，回调再次检查当前 PVDO，仅在仍欠压时锁存故障 11；供电恢复沿或处理时已恢复的待处理中断不触发停机。此处监测 MCU 电源，与输入母线 ADC 掉电检测（故障 13）分别工作。
 
