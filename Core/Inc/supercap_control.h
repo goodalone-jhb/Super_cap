@@ -15,8 +15,47 @@ typedef struct
     float input_a;
 } SC_Measurement;
 
+#define SC_ASSIST_BLOCKS (SC_ASSIST_SLOW_MS / SC_ASSIST_PERIOD_MS)
+
+typedef enum
+{
+    SC_ASSIST_WARMUP,
+    SC_ASSIST_TRACKING,
+    SC_ASSIST_DRAINING,
+    SC_ASSIST_CV,
+    SC_ASSIST_UNCERTAIN
+} SC_AssistState;
+
 typedef struct
 {
+    SC_AssistState state;
+    uint32_t ticks;
+    uint32_t blocks;
+    uint32_t index;
+    float energy_history[SC_ASSIST_BLOCKS];
+    float power_history[SC_ASSIST_BLOCKS];
+    float power_sum;
+    float block_sum;
+    float last_v;
+    float energy_j;
+    float fast_w;
+    float slow_w;
+    float load_w;
+    float target_w;
+    float scheduled_weight;
+    float weight;
+    float integral;
+    float correction;
+    float preview;
+    float current_ceiling;
+    float voltage_request;
+} SC_Assist;
+
+typedef struct
+{
+#if SC_ASSIST_ENABLED
+    SC_Assist assist;
+#endif
     float reference_v;
     float voltage_integral;
     float previous_input_a;

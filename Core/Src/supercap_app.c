@@ -21,10 +21,17 @@ static SC_Controller controller;
 static SC_Measurement measurement;
 static volatile uint32_t sampling_started;
 static volatile uint32_t last_sample_ms;
-static uint32_t init_ms;
+static uint32_t zero_vref_anchor_mv;
+static uint32_t zero_stable_ms;
+static float zero_window_start;
+static uint32_t vref_pending;
+static uint32_t resume_calibration;
 static uint32_t state_ticks;
 static float bank_start_v;
 static float input_power_sum;
+static uint32_t window_start_events;
+static uint32_t window_paused_ms;
+static uint32_t window_max_duty_ms;
 static uint32_t control_divider;
 static volatile uint32_t adc1_injected_ready;
 static volatile uint32_t adc2_injected_ready;
@@ -36,7 +43,7 @@ static uint32_t zero_sum;
 static uint32_t zero_count;
 static uint32_t zero_min = SC_ADC_FULL_SCALE;
 static uint32_t zero_max;
-static uint32_t calibrated;
+static volatile uint32_t calibrated;
 static uint32_t filtered;
 static uint32_t forward_trip_counts;
 static uint32_t reverse_current_ticks;
@@ -87,6 +94,9 @@ static uint32_t SC_EnterCritical(void);
 static void SC_LeaveCritical(uint32_t previous_mask);
 static void SC_OutputsOff(void);
 static uint32_t SC_ReadEnableSwitch(void);
+static void SC_ResetZeroWindow(void);
+static void SC_InvalidateZero(void);
+static uint32_t SC_CheckIdleZero(uint32_t block_sum);
 #if SC_HARDWARE_PWM_ENABLE != 0
 static void SC_StopHardwarePWM(void);
 #endif
@@ -379,6 +389,7 @@ void SuperCap_Boot(void)
             recovery_boot.count ^ recovery_boot.fault)))
     {
         switch_off_seen = (recovery_boot.resume == 1UL) ? 1UL : 0UL;
+        resume_calibration = switch_off_seen;
         g_supercap_status.fault_restart_count = recovery_boot.count;
         g_supercap_status.previous_fault = recovery_boot.fault;
     }
@@ -696,6 +707,20 @@ static uint32_t SC_ConfigurationValid(void)
         (SC_BOOST_RAMP_TAPER_V > 0.0f) && (SC_RAMP_CURRENT_BAND_A > 0.0f) &&
         (SC_DISCHARGE_DEADBAND_V_PER_S >= 0.0f) && (SC_DISCHARGE_LEAD_MS >= 0.0f) &&
         (SC_DISCHARGE_MAX_DUTY >= 0.0f) && (SC_DISCHARGE_MAX_DUTY <= 0.01f) &&
+#if SC_ASSIST_ENABLED
+        (SC_BANK_CELL_F > 0.0f) && (SC_ASSIST_EFFICIENCY > 0.0f && SC_ASSIST_EFFICIENCY <= 1.0f) &&
+        (SC_ASSIST_LOAD_ALPHA > 0.0f && SC_ASSIST_LOAD_ALPHA <= 1.0f) &&
+        (SC_ASSIST_OBSERVER_ALPHA > 0.0f && SC_ASSIST_OBSERVER_ALPHA <= 1.0f) &&
+        (SC_ASSIST_STEP_V > 0.0f && SC_ASSIST_RIPPLE_A > 0.0f && SC_ASSIST_POWER_TOL_W >= 0.0f) &&
+        (SC_ASSIST_MIN_V > 0.0f && SC_ASSIST_MIN_V < SC_OUTPUT_TARGET_VOLTAGE_V) &&
+        (SC_ASSIST_CV_BAND_V > 0.0f && SC_ASSIST_RECOVERY_S > 0.0f && SC_ASSIST_DEFICIT_W > 0.0f) &&
+        (SC_ASSIST_BASE_WEIGHT >= 0.0f && SC_ASSIST_ENERGY_WEIGHT >= 0.0f && SC_ASSIST_DROP_WEIGHT >= 0.0f) &&
+        (SC_ASSIST_MAX_WEIGHT > 0.0f && SC_ASSIST_MAX_WEIGHT <= 1.0f) &&
+        (SC_ASSIST_RISE_PER_S > 0.0f && SC_ASSIST_FALL_PER_S > 0.0f) &&
+        (SC_ASSIST_KP2 >= 0.0f && SC_ASSIST_POWER_KP >= 0.0f && SC_ASSIST_POWER_KI >= 0.0f) &&
+        (SC_ASSIST_INT_MAX >= 0.0f && SC_ASSIST_INT_MAX <= SC_ASSIST_MAX_DUTY) &&
+        (SC_ASSIST_MAX_DUTY > 0.0f && SC_ASSIST_MAX_DUTY <= SC_DISCHARGE_MAX_DUTY) &&
+#endif
         (SC_CURRENT_RECOVERY_MARGIN_A > 0.0f) &&
         (SC_CURRENT_RECOVERY_MARGIN_A < SC_INPUT_CURRENT_LIMIT_A) &&
         (SC_OUTPUT_TARGET_VOLTAGE_V > SC_OUTPUT_REGULATION_MARGIN_V) &&
@@ -809,6 +834,10 @@ static void SC_UpdateSwitch(void)
 {
     uint32_t raw_switch = SC_ReadEnableSwitch();
     g_supercap_status.switch_raw = raw_switch;
+    if (raw_switch == 0UL)
+    {
+        resume_calibration = 0UL;
+    }
     if (raw_switch != switch_previous)
     {
         switch_previous = raw_switch;
@@ -956,12 +985,23 @@ static void SC_ControlTick(void)
         (float)(SC_ADC_SAMPLE_FREQUENCY_HZ / SC_CONTROL_FREQUENCY_HZ);
     const float current_scale = SC_ADC_REFERENCE_V / (float)SC_ADC_FULL_SCALE /
         (SC_CURRENT_SHUNT_OHM * SC_CURRENT_AMPLIFIER_GAIN);
+    SC_UpdateSwitch();
+    uint32_t idle_checked = 0UL;
+    if ((g_supercap_status.state <= SC_STATE_READY) && (g_supercap_fault == SC_FAULT_NONE))
+    {
+        idle_checked = SC_CheckIdleZero(sum_current);
+    }
+    else if ((vref_pending != 0UL) && ((ADC1->ISR & ADC_ISR_EOC) != 0UL))
+    {
+        (void)LL_ADC_REG_ReadConversionData12(ADC1);
+        vref_pending = 0UL;
+    }
     SC_Measurement current_measurement;
     current_measurement.input_v = (float)sum_input * average_scale *
         (1.0f + SC_INPUT_DIVIDER_TOP_OHM / SC_INPUT_DIVIDER_BOTTOM_OHM);
     current_measurement.output_v = (float)sum_output * average_scale *
         (1.0f + SC_OUTPUT_DIVIDER_TOP_OHM / SC_OUTPUT_DIVIDER_BOTTOM_OHM);
-    current_measurement.input_a = SC_CURRENT_POLARITY *
+    current_measurement.input_a = (calibrated == 0UL) ? 0.0f : SC_CURRENT_POLARITY *
         ((float)sum_current / (float)(SC_ADC_SAMPLE_FREQUENCY_HZ / SC_CONTROL_FREQUENCY_HZ) -
          g_supercap_status.zero_counts) * current_scale;
     sum_input = 0UL;
@@ -978,17 +1018,12 @@ static void SC_ControlTick(void)
         measurement.output_v += SC_MEASUREMENT_FILTER_ALPHA * (current_measurement.output_v - measurement.output_v);
         measurement.input_a += SC_MEASUREMENT_FILTER_ALPHA * (current_measurement.input_a - measurement.input_a);
     }
-    if (calibrated == 0UL)
-    {
-        measurement.input_a = 0.0f;
-    }
     g_supercap_status.input_v = measurement.input_v;
     g_supercap_status.output_v = measurement.output_v;
     g_supercap_status.input_a = measurement.input_a;
     g_supercap_status.control_average_a = current_measurement.input_a;
-    g_supercap_status.control_peak_a = SC_CURRENT_POLARITY *
+    g_supercap_status.control_peak_a = (calibrated == 0UL) ? 0.0f : SC_CURRENT_POLARITY *
         ((float)peak_current_raw - g_supercap_status.zero_counts) * current_scale;
-    SC_UpdateSwitch();
     if (SC_ReadEnableSwitch() == 0UL)
     {
         input_voltage_valid = 0UL;
@@ -1050,14 +1085,27 @@ static void SC_ControlTick(void)
         case SC_STATE_DIAGNOSTIC:
         {
             uint32_t previous_mask = SC_EnterCritical();
-            SC_ReleaseShutdown();
+            if (idle_checked != 0UL)
+            {
+                SC_ReleaseShutdown();
+            }
+            else
+            {
+                SC_OutputsOff();
+            }
             SC_LeaveCritical(previous_mask);
             break;
         }
         case SC_STATE_READY:
-            if ((SC_POWER_STAGE_ENABLE != 0) &&
+            if ((SC_POWER_STAGE_ENABLE != 0) && (idle_checked != 0UL) && (calibrated != 0UL) &&
                 (switch_stable != 0UL) && (switch_off_seen != 0UL))
             {
+                if ((SC_ALLOW_DEBUG_POWER == 0) &&
+                    ((CoreDebug->DHCSR & CoreDebug_DHCSR_C_DEBUGEN_Msk) != 0UL))
+                {
+                    SuperCap_EmergencyStop(SC_FAULT_DEBUGGER);
+                    break;
+                }
                 if (current_measurement.input_v < SC_INPUT_MIN_VOLTAGE_V)
                 {
                     SC_BeginInputRecovery(SC_FAULT_INPUT_POWER_LOSS);
@@ -1108,6 +1156,12 @@ static void SC_ControlTick(void)
                 bank_start_v = measurement.output_v;
                 input_power_sum = 0.0f;
                 g_supercap_status.bank_window_count = 0UL;
+                window_start_events = g_supercap_status.current_limit_events;
+                window_paused_ms = 0UL;
+                window_max_duty_ms = 0UL;
+                g_supercap_status.bank_pause_events = 0UL;
+                g_supercap_status.bank_paused_ms = 0UL;
+                g_supercap_status.bank_max_duty_ms = 0UL;
                 g_supercap_status.bank_slope_v_per_s = 0.0f;
                 g_supercap_status.bank_net_w = 0.0f;
                 g_supercap_status.measured_input_w = 0.0f;
@@ -1121,6 +1175,8 @@ static void SC_ControlTick(void)
             break;
         case SC_STATE_RUNNING:
             input_power_sum += current_measurement.input_v * current_measurement.input_a;
+            window_paused_ms += current_pause_active != 0UL;
+            window_max_duty_ms += g_supercap_status.pwm_duty_permille >= SC_POWER_PWM_MAX_DUTY_PERMILLE;
             if (state_ticks % SC_BANK_ENERGY_WINDOW_MS == 0UL)
             {
                 const float slope = (measurement.output_v - bank_start_v) *
@@ -1129,6 +1185,12 @@ static void SC_ControlTick(void)
                 g_supercap_status.bank_net_w = (0.5f * SC_BANK_CELL_F / SC_BANK_SERIES_COUNT) *
                     (measurement.output_v + bank_start_v) * slope;
                 g_supercap_status.measured_input_w = input_power_sum / SC_BANK_ENERGY_WINDOW_MS;
+                g_supercap_status.bank_pause_events = g_supercap_status.current_limit_events - window_start_events;
+                g_supercap_status.bank_paused_ms = window_paused_ms;
+                g_supercap_status.bank_max_duty_ms = window_max_duty_ms;
+                window_start_events = g_supercap_status.current_limit_events;
+                window_paused_ms = 0UL;
+                window_max_duty_ms = 0UL;
                 g_supercap_status.bank_window_count++;
                 input_power_sum = 0.0f;
                 bank_start_v = measurement.output_v;
@@ -1198,22 +1260,53 @@ static void SC_ControlTick(void)
     }
 }
 
-static void SC_CalibrateZero(uint32_t raw_current)
+static void SC_ResetZeroWindow(void)
 {
-    if ((uint32_t)(HAL_GetTick() - init_ms) < SC_ZERO_SETTLE_MS)
+    zero_sum = 0UL;
+    zero_count = 0UL;
+    zero_min = SC_ADC_FULL_SCALE;
+    zero_max = 0UL;
+}
+
+static void SC_InvalidateZero(void)
+{
+    if ((calibrated != 0UL) || (zero_stable_ms != 0UL))
     {
+        g_supercap_adc_diagnostic.zero_resets++;
+    }
+    SC_ResetZeroWindow();
+    if (calibrated != 0UL)
+    {
+        switch_off_seen = 0UL;
+    }
+    zero_stable_ms = 0UL;
+    calibrated = 0UL;
+    filtered = 0UL;
+    g_supercap_adc_diagnostic.zero_valid = 0UL;
+    g_supercap_status.zero_counts = 0.0f;
+    g_supercap_status.current_limit_threshold_raw = 0UL;
+    forward_trip_counts = 0UL;
+    if ((GPIOB->ODR & (SD_Pin | POWEN_Pin)) != SD_Pin ||
+        ((TIM1->BDTR | TIM8->BDTR) & TIM_BDTR_MOE) != 0UL)
+    {
+        SC_OutputsOff();
+    }
+    SC_SetState(SC_STATE_CALIBRATING);
+}
+
+static void SC_CalibrateZero(uint32_t block_sum, float block_mean)
+{
+    if (zero_count == 0UL)
+    {
+        zero_window_start = block_mean;
+    }
+    else if (fabsf(block_mean - zero_window_start) > SC_ZERO_STEP_COUNTS)
+    {
+        SC_InvalidateZero();
         return;
     }
-    zero_sum += raw_current;
-    zero_count++;
-    if (raw_current < zero_min)
-    {
-        zero_min = raw_current;
-    }
-    if (raw_current > zero_max)
-    {
-        zero_max = raw_current;
-    }
+    zero_sum += block_sum;
+    zero_count += SC_ADC_SAMPLE_FREQUENCY_HZ / SC_CONTROL_FREQUENCY_HZ;
     if (zero_count == SC_ZERO_CALIBRATION_SAMPLES)
     {
         const float counts_per_amp = (float)SC_ADC_FULL_SCALE / SC_ADC_REFERENCE_V *
@@ -1221,7 +1314,8 @@ static void SC_CalibrateZero(uint32_t raw_current)
         float zero_counts = (float)zero_sum / (float)zero_count;
         uint32_t zero_failure_flags = 0UL;
 #if SC_ZERO_VALIDATE_NOMINAL != 0
-        float zero_v = zero_counts * SC_ADC_REFERENCE_V / (float)SC_ADC_FULL_SCALE;
+        float zero_v = zero_counts * (float)g_supercap_adc_diagnostic.idle_vref_mv /
+            (1000.0f * (float)SC_ADC_FULL_SCALE);
         if (fabsf(zero_v - SC_CURRENT_ZERO_NOMINAL_V) > SC_ZERO_TOLERANCE_V)
         {
             zero_failure_flags |= 1UL;
@@ -1231,17 +1325,17 @@ static void SC_CalibrateZero(uint32_t raw_current)
         {
             zero_failure_flags |= 2UL;
         }
-        g_supercap_status.zero_counts = zero_counts;
         g_supercap_adc_diagnostic.zero_min = zero_min;
         g_supercap_adc_diagnostic.zero_max = zero_max;
         g_supercap_adc_diagnostic.zero_average = (zero_sum + zero_count / 2UL) / zero_count;
         g_supercap_adc_diagnostic.zero_failure_flags = zero_failure_flags;
-#if SC_BENCH_VOLTAGE_ONLY_TEST == 0
-        uint32_t zero_rejection_flags = zero_failure_flags;
-#if SC_ZERO_VALIDATE_SPREAD == 0
-        zero_rejection_flags &= ~2UL;
-#endif
-        if (zero_rejection_flags != 0UL)
+        if ((zero_failure_flags & 1UL) != 0UL)
+        {
+            SC_InvalidateZero();
+            return;
+        }
+#if SC_BENCH_VOLTAGE_ONLY_TEST == 0 && SC_ZERO_VALIDATE_SPREAD != 0
+        if ((zero_failure_flags & 2UL) != 0UL)
         {
             SuperCap_EmergencyStop(SC_FAULT_ZERO_CALIBRATION);
             return;
@@ -1259,13 +1353,96 @@ static void SC_CalibrateZero(uint32_t raw_current)
             SuperCap_EmergencyStop(SC_FAULT_CONFIGURATION);
             return;
         }
+        g_supercap_status.zero_counts = zero_counts;
         forward_trip_counts = (uint32_t)forward_threshold +
             ((SC_CURRENT_POLARITY < 0.0f) ? 1UL : 0UL);
         g_supercap_status.current_limit_threshold_raw = forward_trip_counts;
+        g_supercap_adc_diagnostic.zero_valid = 1UL;
+        g_supercap_adc_diagnostic.zero_updates++;
+        SC_ResetZeroWindow();
+        resume_calibration = 0UL;
         calibrated = 1UL;
         filtered = 0UL;
         SC_SetState((SC_POWER_STAGE_ENABLE != 0) ? SC_STATE_READY : SC_STATE_DIAGNOSTIC);
     }
+}
+
+static void SC_StartIdleReference(void)
+{
+    uint32_t previous_mask = SC_EnterCritical();
+    uint32_t phase = TIM6->CNT;
+    if ((phase >= SC_ADC_PERIOD_TICKS / 4UL) && (phase < 3UL * SC_ADC_PERIOD_TICKS / 4UL) &&
+        (g_supercap_fault == SC_FAULT_NONE) && ((ADC1->CR & ADC_CR_ADSTART) == 0UL))
+    {
+        TIM6->CNT = 0UL;
+        LL_ADC_REG_StartConversion(ADC1);
+        vref_pending = 1UL;
+    }
+    SC_LeaveCritical(previous_mask);
+}
+
+static uint32_t SC_CheckIdleZero(uint32_t block_sum)
+{
+    if (vref_pending == 0UL)
+    {
+        SC_InvalidateZero();
+        return 0UL;
+    }
+    if ((ADC1->ISR & ADC_ISR_EOC) == 0UL)
+    {
+        SC_InvalidateZero();
+        SuperCap_EmergencyStop(SC_FAULT_ADC);
+        return 0UL;
+    }
+    vref_pending = 0UL;
+    uint32_t raw = LL_ADC_REG_ReadConversionData12(ADC1);
+    uint32_t vref_mv = (raw == 0UL) ? 0UL :
+        __LL_ADC_CALC_VREFANALOG_VOLTAGE(raw, LL_ADC_RESOLUTION_12B);
+    g_supercap_adc_diagnostic.idle_vref_mv = vref_mv;
+    float block_mean = (float)block_sum /
+        (float)(SC_ADC_SAMPLE_FREQUENCY_HZ / SC_CONTROL_FREQUENCY_HZ);
+    if ((vref_mv < SC_ZERO_VREF_MIN_MV) || (vref_mv > SC_ZERO_VREF_MAX_MV) ||
+        ((zero_stable_ms != 0UL) && ((vref_mv > zero_vref_anchor_mv + SC_ZERO_VREF_DRIFT_MV) ||
+         (vref_mv + SC_ZERO_VREF_DRIFT_MV < zero_vref_anchor_mv))) ||
+        ((calibrated != 0UL) && (fabsf(block_mean - g_supercap_status.zero_counts) > SC_ZERO_STEP_COUNTS)))
+    {
+        SC_InvalidateZero();
+        return 0UL;
+    }
+    if (((GPIOB->ODR & POWEN_Pin) != 0UL) ||
+        (((GPIOB->ODR & SD_Pin) == 0UL) && (g_supercap_status.state != SC_STATE_DIAGNOSTIC)) ||
+        (((TIM1->BDTR | TIM8->BDTR) & TIM_BDTR_MOE) != 0UL))
+    {
+        SC_InvalidateZero();
+        return 0UL;
+    }
+    if ((g_supercap_status.switch_raw != 0UL) && (resume_calibration == 0UL))
+    {
+        SC_ResetZeroWindow();
+        if (calibrated == 0UL)
+        {
+            switch_off_seen = 0UL;
+            zero_stable_ms = 0UL;
+        }
+        return calibrated;
+    }
+    if ((GPIOB->ODR & SD_Pin) == 0UL)
+    {
+        SC_InvalidateZero();
+        return 0UL;
+    }
+    if (zero_stable_ms == 0UL)
+    {
+        zero_vref_anchor_mv = vref_mv;
+    }
+    if (zero_stable_ms < SC_ZERO_SETTLE_MS)
+    {
+        zero_stable_ms++;
+        SC_ResetZeroWindow();
+        return 0UL;
+    }
+    SC_CalibrateZero(block_sum, block_mean);
+    return calibrated;
 }
 
 #if SC_HARDWARE_PWM_ENABLE != 0
@@ -1512,7 +1689,7 @@ uint32_t SuperCap_ADCInterrupt(void)
             if (SC_PowerSequenceActive())
             {
                 SC_ControllerReset(&controller, measurement.output_v);
-                SC_SetState(SC_STATE_READY);
+                SC_InvalidateZero();
                 switch_off_seen = 0UL;
                 g_supercap_status.input_power_loss = 0UL;
                 g_supercap_status.fault = SC_FAULT_NONE;
@@ -1554,9 +1731,21 @@ uint32_t SuperCap_ADCInterrupt(void)
             overvoltage_recovery_timer_active = 0UL;
         }
     }
-    if (calibrated == 0UL)
+    if (g_supercap_status.state <= SC_STATE_READY)
     {
-        SC_CalibrateZero(raw_current);
+        if ((control_divider >= SC_ADC_HALF_SAMPLES) &&
+            (control_divider < 2UL * SC_ADC_HALF_SAMPLES - 2UL) && (vref_pending == 0UL))
+        {
+            SC_StartIdleReference();
+        }
+        if (raw_current < zero_min)
+        {
+            zero_min = raw_current;
+        }
+        if (raw_current > zero_max)
+        {
+            zero_max = raw_current;
+        }
     }
 #if SC_BENCH_VOLTAGE_ONLY_TEST == 0
     else if ((g_supercap_status.state >= SC_STATE_POWER_WAIT) &&
@@ -1669,6 +1858,10 @@ void SuperCap_Init(void)
         return;
     }
     SC_PreparePulseTimers();
+    SET_BIT(ADC12_COMMON->CCR, ADC_CCR_VREFEN);
+    LL_ADC_REG_SetSequencerRanks(ADC1, LL_ADC_REG_RANK_1, LL_ADC_CHANNEL_VREFINT);
+    LL_ADC_SetChannelSamplingTime(ADC1, LL_ADC_CHANNEL_VREFINT, LL_ADC_SAMPLINGTIME_247CYCLES_5);
+    __HAL_ADC_CLEAR_FLAG(&hadc1, ADC_FLAG_EOC | ADC_FLAG_EOS);
     __HAL_DBGMCU_UNFREEZE_TIM1();
     __HAL_DBGMCU_UNFREEZE_TIM8();
     __HAL_DBGMCU_UNFREEZE_TIM6();
@@ -1694,8 +1887,7 @@ void SuperCap_Init(void)
     TIM6->EGR = TIM_EGR_UG;
     TIM6->SR = 0UL;
     TIM6->CR2 = TIM_TRGO_UPDATE;
-    init_ms = HAL_GetTick();
-    last_sample_ms = init_ms;
+    last_sample_ms = HAL_GetTick();
     sampling_started = 1UL;
     SET_BIT(TIM6->CR1, TIM_CR1_CEN);
 }

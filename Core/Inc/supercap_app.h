@@ -105,6 +105,9 @@ typedef struct
     uint32_t pwm_sync_polls;
     uint32_t pwm_sync_tim1_cnt;
     uint32_t pwm_sync_tim8_cnt;
+    uint32_t bank_pause_events;
+    uint32_t bank_paused_ms;
+    uint32_t bank_max_duty_ms;
 } SC_Status;
 
 extern volatile SC_Status g_supercap_status;
@@ -141,6 +144,10 @@ typedef struct
     uint32_t zero_min;
     uint32_t zero_max;
     uint32_t zero_average;
+    uint32_t idle_vref_mv;
+    uint32_t zero_valid;
+    uint32_t zero_updates;
+    uint32_t zero_resets;
 } SC_ADCDiagnostic;
 
 extern volatile SC_ADCDiagnostic g_supercap_adc_diagnostic;

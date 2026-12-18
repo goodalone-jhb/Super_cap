@@ -1,5 +1,6 @@
 #include "supercap_control.h"
 #include "supercap_config.h"
+#include <math.h>
 
 static float SC_Clamp(float value, float minimum, float maximum)
 {
@@ -14,8 +15,153 @@ static float SC_Clamp(float value, float minimum, float maximum)
     return value;
 }
 
+#if SC_ASSIST_ENABLED
+static float SC_BankEnergy(float voltage)
+{
+    return (0.5f * SC_BANK_CELL_F / SC_BANK_SERIES_COUNT) * voltage * voltage;
+}
+
+static void SC_ResetAssist(SC_Assist *assist, float output_v, SC_AssistState state)
+{
+    assist->state = state;
+    assist->ticks = 0UL;
+    assist->blocks = 0UL;
+    assist->index = 0UL;
+    assist->block_sum = 0.0f;
+    assist->power_sum = 0.0f;
+    assist->last_v = output_v;
+    assist->fast_w = 0.0f;
+    assist->slow_w = 0.0f;
+    assist->load_w = 0.0f;
+    assist->target_w = 0.0f;
+    assist->scheduled_weight = 0.0f;
+    assist->weight = 0.0f;
+    assist->integral = 0.0f;
+    assist->correction = 0.0f;
+    assist->preview = 0.0f;
+    assist->current_ceiling = 0.0f;
+    assist->voltage_request = 0.0f;
+}
+
+static void SC_ObserveEnergy(SC_Assist *assist, float output_v, float power_w)
+{
+    const float block_s = SC_ASSIST_PERIOD_MS * 0.001f;
+    const float terminal_j = SC_BankEnergy(output_v);
+    const float available_w = SC_ASSIST_EFFICIENCY * power_w;
+    const float prediction = assist->energy_j + (available_w - assist->load_w) * block_s;
+    const float corrected = prediction + SC_ASSIST_OBSERVER_ALPHA * (terminal_j - prediction);
+    assist->energy_j = SC_Clamp(corrected, 0.0f, assist->energy_j + available_w * block_s);
+
+    const uint32_t index = assist->index;
+    const uint32_t fast_blocks = SC_ASSIST_FAST_MS / SC_ASSIST_PERIOD_MS;
+    const uint32_t fast_index = (index + SC_ASSIST_BLOCKS - fast_blocks) % SC_ASSIST_BLOCKS;
+    if (assist->blocks >= fast_blocks)
+    {
+        assist->fast_w = (terminal_j - assist->energy_history[fast_index]) *
+            (1000.0f / SC_ASSIST_FAST_MS);
+    }
+    if (assist->blocks == SC_ASSIST_BLOCKS)
+    {
+        assist->slow_w = (terminal_j - assist->energy_history[index]) *
+            (1000.0f / SC_ASSIST_SLOW_MS);
+        assist->power_sum -= assist->power_history[index];
+    }
+    assist->power_sum += available_w;
+    assist->power_history[index] = available_w;
+    assist->energy_history[index] = terminal_j;
+    assist->index = (index + 1UL) % SC_ASSIST_BLOCKS;
+    assist->last_v = output_v;
+    if (assist->blocks < SC_ASSIST_BLOCKS)
+    {
+        assist->blocks++;
+        return;
+    }
+    const float load = assist->power_sum / SC_ASSIST_BLOCKS - assist->slow_w;
+    if (load < -SC_ASSIST_POWER_TOL_W)
+    {
+        SC_ResetAssist(assist, output_v, SC_ASSIST_UNCERTAIN);
+        return;
+    }
+    assist->load_w += SC_ASSIST_LOAD_ALPHA * (SC_Clamp(load, 0.0f,
+        SC_INPUT_MAX_VOLTAGE_V * SC_INPUT_CURRENT_LIMIT_A) - assist->load_w);
+    const float full_j = SC_BankEnergy(SC_OUTPUT_TARGET_VOLTAGE_V - SC_OUTPUT_REGULATION_MARGIN_V);
+    const float gap_j = SC_Clamp(full_j - assist->energy_j, 0.0f, full_j);
+    const float drain_w = SC_Clamp(-assist->fast_w, 0.0f,
+        SC_Clamp(-assist->slow_w, 0.0f, SC_ASSIST_DEFICIT_W));
+    assist->state = drain_w > SC_ASSIST_POWER_TOL_W ? SC_ASSIST_DRAINING : SC_ASSIST_TRACKING;
+    assist->target_w = (assist->load_w + gap_j / SC_ASSIST_RECOVERY_S) / SC_ASSIST_EFFICIENCY;
+    assist->scheduled_weight = SC_Clamp(SC_ASSIST_BASE_WEIGHT +
+        SC_ASSIST_ENERGY_WEIGHT * gap_j / full_j +
+        SC_ASSIST_DROP_WEIGHT * drain_w / SC_ASSIST_DEFICIT_W, 0.0f, SC_ASSIST_MAX_WEIGHT);
+}
+
+static float SC_AssistCorrection(SC_Controller *controller, const SC_Measurement *measurement,
+    float average_a, float peak_a, float voltage_error, float duty_room)
+{
+    SC_Assist *assist = &controller->assist;
+    const float terminal = measurement->output_v;
+    const float target = SC_OUTPUT_TARGET_VOLTAGE_V - SC_OUTPUT_REGULATION_MARGIN_V;
+    const float step_s = 1.0f / SC_CONTROL_FREQUENCY_HZ;
+    const float ripple = peak_a - average_a;
+    const float room_a = controller->current_target_a - average_a;
+    if (terminal < SC_ASSIST_MIN_V)
+    {
+        SC_ResetAssist(assist, terminal, SC_ASSIST_WARMUP);
+        assist->energy_j = SC_BankEnergy(terminal);
+        return 0.0f;
+    }
+    if (terminal >= target || average_a < 0.0f ||
+        peak_a >= SC_INPUT_CURRENT_LIMIT_A || ripple >= SC_ASSIST_RIPPLE_A ||
+        measurement->input_v < SC_INPUT_MIN_VOLTAGE_V || measurement->input_v > SC_INPUT_MAX_VOLTAGE_V ||
+        fabsf(terminal - assist->last_v) > SC_ASSIST_STEP_V)
+    {
+        SC_ResetAssist(assist, terminal, terminal >= target ? SC_ASSIST_CV : SC_ASSIST_UNCERTAIN);
+        return 0.0f;
+    }
+    const float measured_w = measurement->input_v * average_a;
+    assist->block_sum += measured_w;
+    if (++assist->ticks == SC_ASSIST_PERIOD_MS)
+    {
+        SC_ObserveEnergy(assist, terminal, assist->block_sum / SC_ASSIST_PERIOD_MS);
+        assist->block_sum = 0.0f;
+        assist->ticks = 0UL;
+    }
+    if (assist->scheduled_weight == 0.0f || room_a <= 0.0f || voltage_error <= 0.0f)
+    {
+        assist->weight = 0.0f;
+        assist->integral = 0.0f;
+        return 0.0f;
+    }
+    const float confidence = SC_Clamp(1.0f - ripple / SC_ASSIST_RIPPLE_A, 0.0f, 1.0f);
+    const float taper = SC_Clamp((target - terminal) / SC_ASSIST_CV_BAND_V, 0.0f, 1.0f) *
+        SC_Clamp(room_a / SC_RAMP_CURRENT_BAND_A, 0.0f, 1.0f);
+    const float desired = assist->scheduled_weight * confidence;
+    assist->weight += SC_Clamp(desired - assist->weight, -SC_ASSIST_FALL_PER_S * step_s,
+        SC_ASSIST_RISE_PER_S * step_s);
+    const float request_w = SC_Clamp(assist->target_w, 0.0f,
+        measurement->input_v * controller->current_target_a);
+    const float error_w = request_w - measured_w;
+    const float proportional = SC_ASSIST_POWER_KP * error_w;
+    const float square = SC_ASSIST_KP2 * voltage_error * voltage_error;
+    const float candidate = SC_Clamp(assist->integral + SC_ASSIST_POWER_KI * step_s * error_w,
+        0.0f, SC_ASSIST_INT_MAX);
+    const float limit = SC_Clamp(duty_room, 0.0f, SC_ASSIST_MAX_DUTY);
+    const float blended = (1.0f - assist->weight) * square +
+        assist->weight * (proportional + candidate);
+    if (error_w < 0.0f || blended <= limit)
+    {
+        assist->integral = candidate;
+    }
+    return taper * SC_Clamp(blended, 0.0f, limit);
+}
+#endif
+
 void SC_ControllerReset(SC_Controller *controller, float output_v)
 {
+#if SC_ASSIST_ENABLED
+    SC_ResetAssist(&controller->assist, output_v, SC_ASSIST_WARMUP);
+    controller->assist.energy_j = SC_BankEnergy(output_v);
+#endif
     controller->reference_v = SC_Clamp(output_v, SC_CONTROLLER_OUTPUT_MIN_V,
         SC_OUTPUT_TARGET_VOLTAGE_V - SC_OUTPUT_REGULATION_MARGIN_V);
     controller->voltage_integral = SC_VOLTAGE_INTEGRAL_INITIAL;
@@ -32,7 +178,7 @@ void SC_ControllerReset(SC_Controller *controller, float output_v)
     controller->current_limited = 0UL;
 }
 
-#if SC_BENCH_VOLTAGE_ONLY_TEST == 0
+#if SC_BENCH_VOLTAGE_ONLY_TEST == 0 && !SC_ASSIST_APPLIED
 static void SC_UpdateDischarge(SC_Controller *controller, float output_v, float current_error)
 {
     const uint32_t index = controller->history_index;
@@ -140,9 +286,25 @@ void SC_ControllerStep(SC_Controller *controller, const SC_Measurement *measurem
         (float)SC_POWER_PWM_MAX_CORRECTION_PERMILLE / 1000.0f, 0.0f, maximum_duty - feedforward);
     const float candidate = SC_Clamp(controller->voltage_integral +
         SC_VOLTAGE_KI_PER_S * voltage_error * step_s, -feedforward, correction_limit);
+    const float voltage_base = feedforward + SC_VOLTAGE_KP * voltage_error;
+#if SC_ASSIST_ENABLED
+    SC_Assist *assist = &controller->assist;
+    const float room = current_request - (voltage_base + candidate);
+    assist->correction = SC_AssistCorrection(controller, measurement, average_a, peak_a,
+        voltage_error, room);
+    const float preview_base = voltage_base + assist->correction;
+    const float preview_integral = (preview_base + candidate <= current_request ||
+        voltage_error < 0.0f) ? candidate : controller->voltage_integral;
+    assist->current_ceiling = current_request;
+    assist->voltage_request = SC_Clamp(preview_base + preview_integral, 0.0f, maximum_duty);
+    assist->preview = SC_Clamp(assist->voltage_request, 0.0f, current_request);
+#endif
+#if SC_ASSIST_APPLIED
+    const float base_duty = preview_base;
+#else
     SC_UpdateDischarge(controller, output_v, average_a >= 0.0f ? current_error : 0.0f);
-    const float base_duty = feedforward + SC_VOLTAGE_KP * voltage_error +
-        controller->discharge_duty;
+    const float base_duty = voltage_base + controller->discharge_duty;
+#endif
     if ((base_duty + candidate <= current_request) || (voltage_error < 0.0f))
     {
         controller->voltage_integral = candidate;
@@ -154,6 +316,9 @@ void SC_ControllerStep(SC_Controller *controller, const SC_Measurement *measurem
     controller->pulse_fraction = SC_Clamp(voltage_request, 0.0f, current_request);
     if (peak_a >= SC_INPUT_CURRENT_LIMIT_A || average_a >= SC_INPUT_CURRENT_LIMIT_A)
     {
+#if SC_ASSIST_ENABLED
+        controller->assist.preview = 0.0f;
+#endif
         controller->pulse_fraction = 0.0f;
         controller->current_limited = 1UL;
     }

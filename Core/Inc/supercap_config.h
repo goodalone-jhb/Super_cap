@@ -105,6 +105,47 @@
 #define SC_BANK_CELL_F 200.0f /* 单体标称电容量，单位 F。 */
 #define SC_BANK_SERIES_COUNT 9UL /* 单串电容组串联节数。 */
 #define SC_BANK_ENERGY_WINDOW_MS 500UL /* 电容储能变化的平均功率统计窗口。 */
+#define SC_ASSIST_OFF 0
+#define SC_ASSIST_SHADOW 1
+#define SC_ASSIST_ACTIVE 2
+#ifndef SC_ASSIST_MODE
+#define SC_ASSIST_MODE SC_ASSIST_SHADOW /* 0=原控制，1=旁路计算，2=新补偿参与调节。 */
+#endif
+#define SC_ASSIST_ENABLED ((SC_ASSIST_MODE != SC_ASSIST_OFF) && (SC_PROFILE == SC_PROFILE_BATTERY_3S) && !SC_BENCH_VOLTAGE_ONLY_TEST)
+#define SC_ASSIST_APPLIED (SC_ASSIST_ENABLED && SC_ASSIST_MODE == SC_ASSIST_ACTIVE)
+#define SC_ASSIST_PERIOD_MS 20UL /* 能量观测器更新间隔，控制环仍为 1 kHz。 */
+#define SC_ASSIST_FAST_MS 100UL /* 短窗估算净功率。 */
+#define SC_ASSIST_SLOW_MS 300UL /* 长窗确认持续亏电。 */
+#define SC_ASSIST_EFFICIENCY 0.90f /* 输入功率折算到母线的初始效率假设。 */
+#define SC_ASSIST_LOAD_ALPHA 0.20f /* 负载估计低通系数。 */
+#define SC_ASSIST_OBSERVER_ALPHA 0.06f /* 能量预测向端电压对应能量的校正比例。 */
+#define SC_ASSIST_STEP_V 0.15f /* 单窗口端电压突变超过此值时停止补偿并重新积累历史。 */
+#define SC_ASSIST_POWER_TOL_W 35.0f /* 净充电功率高于可用功率的容差。 */
+#define SC_ASSIST_RIPPLE_A 3.0f /* 峰均差达到此值时功率反馈权重为零。 */
+#define SC_ASSIST_MIN_V 12.0f /* 低压段不追加补偿。 */
+#define SC_ASSIST_CV_BAND_V 1.0f /* 接近恒压目标时逐渐退出补偿。 */
+#define SC_ASSIST_RECOVERY_S 10.0f /* 按能量缺口估算补能功率的时间尺度。 */
+#define SC_ASSIST_DEFICIT_W 100.0f /* 持续亏电达到此功率时使用最大亏电权重。 */
+#ifndef SC_ASSIST_BASE_WEIGHT
+#define SC_ASSIST_BASE_WEIGHT 0.30f /* 基础功率补偿权重。 */
+#endif
+#ifndef SC_ASSIST_ENERGY_WEIGHT
+#define SC_ASSIST_ENERGY_WEIGHT 0.30f /* 归一化能量缺口的权重系数。 */
+#endif
+#ifndef SC_ASSIST_DROP_WEIGHT
+#define SC_ASSIST_DROP_WEIGHT 0.30f /* 持续亏电附加权重。 */
+#endif
+#define SC_ASSIST_MAX_WEIGHT 0.90f /* 最大功率补偿权重。 */
+#define SC_ASSIST_RISE_PER_S 3.0f /* 功率权重每秒最大上调量。 */
+#define SC_ASSIST_FALL_PER_S 15.0f /* 功率权重每秒正常回退量，保护和卸载可直接清零。 */
+#define SC_ASSIST_KP2 0.10f /* 仅正电压缺口参与平方补偿，占空比/V²。 */
+#define SC_ASSIST_POWER_KP 0.00002f /* 输入功率误差比例增益，占空比/W。 */
+#define SC_ASSIST_POWER_KI 0.00004f /* 有限积分增益，占空比/(W·s)。 */
+#define SC_ASSIST_INT_MAX 0.001f /* 功率积分最多提供 0.1 个占空比百分点。 */
+#define SC_ASSIST_MAX_DUTY 0.005f /* 两项合计最多修正 0.5 个占空比百分点。 */
+#if SC_ASSIST_MODE < 0 || SC_ASSIST_MODE > 2 || SC_ASSIST_PERIOD_MS < 1 || SC_ASSIST_FAST_MS < SC_ASSIST_PERIOD_MS || SC_ASSIST_SLOW_MS <= SC_ASSIST_FAST_MS || SC_ASSIST_SLOW_MS / SC_ASSIST_PERIOD_MS > 64 || SC_ASSIST_FAST_MS % SC_ASSIST_PERIOD_MS || SC_ASSIST_SLOW_MS % SC_ASSIST_PERIOD_MS
+#error Invalid assist mode or observation windows
+#endif
 #if SC_BANK_SERIES_COUNT == 0 || SC_BANK_ENERGY_WINDOW_MS == 0
 #error Invalid capacitor bank configuration
 #endif
@@ -113,11 +154,15 @@
 #define SC_RAMP_TRACKING_WINDOW_V 0.1f /* 输出跟踪参考值的允许窗口。 */
 #define SC_MEASUREMENT_FILTER_ALPHA 0.2f /* 测量一阶滤波系数，范围 0 到 1。 */
 #define SC_STARTUP_SETTLE_MS 100UL /* ADC 启动自检前的模拟电路稳定等待时间。 */
-#define SC_ZERO_SETTLE_MS 2000UL /* 注入采样启动后等待后级稳定，再开始零点取平均；功率级保持关闭。 */
+#define SC_ZERO_SETTLE_MS 2000UL /* VREF+ 连续稳定后才开始取平均，失稳重新计时。 */
+#define SC_ZERO_VREF_MIN_MV 3150UL /* 允许归零的 VREF+ 下限，单位 mV。 */
+#define SC_ZERO_VREF_MAX_MV 3450UL /* 允许归零的 VREF+ 上限，单位 mV。 */
+#define SC_ZERO_VREF_DRIFT_MV 60UL /* 相对稳定窗口起点的允许偏移，超出后重新校准。 */
+#define SC_ZERO_STEP_COUNTS 12UL /* 1 ms 电流均值相对采集窗口起点或有效零点的最大码差。 */
 #define SC_ZERO_CALIBRATION_DURATION_MS 1000UL /* 功率级关闭时的零点采样窗口；完成前不允许输出。 */
 #define SC_ZERO_CALIBRATION_SAMPLES ((SC_ADC_SAMPLE_FREQUENCY_HZ * SC_ZERO_CALIBRATION_DURATION_MS + 999UL) / 1000UL) /* 按采样频率推导样本数，默认约 1 秒。 */
 #ifndef SC_ZERO_VALIDATE_NOMINAL
-#define SC_ZERO_VALIDATE_NOMINAL 0 /* 0=使用实测零点（如 2631），1=额外检查是否接近标称 1.65 V。 */
+#define SC_ZERO_VALIDATE_NOMINAL 1 /* 1=按当前基准核对零电流电压，异常时保持关断并重新采样。 */
 #endif
 #ifndef SC_ZERO_VALIDATE_SPREAD
 #define SC_ZERO_VALIDATE_SPREAD 0 /* 0=极差超限只记录、不阻止归零；1=极差超限锁存故障 4。 */
@@ -319,6 +364,14 @@
 
 #if SC_ZERO_CALIBRATION_SAMPLES < 2
 #error At least two zero-calibration samples are required
+#endif
+
+#if SC_ZERO_VREF_MIN_MV < 1 || SC_ZERO_VREF_MAX_MV <= SC_ZERO_VREF_MIN_MV || SC_ZERO_VREF_DRIFT_MV < 1 || SC_ZERO_STEP_COUNTS < 1
+#error Invalid zero calibration reference or drift limits
+#endif
+
+#if SC_CONTROL_FREQUENCY_HZ != 1000UL || SC_ZERO_CALIBRATION_SAMPLES % (SC_ADC_SAMPLE_FREQUENCY_HZ / SC_CONTROL_FREQUENCY_HZ) != 0
+#error Zero calibration requires whole 1 ms blocks
 #endif
 
 #if SC_ZERO_VALIDATE_NOMINAL != 0 && SC_ZERO_VALIDATE_NOMINAL != 1
