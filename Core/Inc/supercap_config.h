@@ -34,6 +34,8 @@
 #define SC_POWER_PWM_MAX_CORRECTION_PERMILLE 150UL /* 电压 PI 相对理想前馈占空比的最大正向修正；负向可降至零占空比。 */
 #define SC_POWER_PWM_MIN_WINDOW_NS 1100UL /* 小于此窗口的请求禁发，由电压积分逐步提高请求；避免死区吞掉极窄脉冲。 */
 #define SC_POWER_PWM_UPDATE_GUARD_NS 1500UL /* CCR 成对写入前距周期边界的最小裕量，避免两路跨不同更新事件。 */
+#define SC_PWM_SYNC_POLL_LIMIT 8UL /* 等待 TIM8 硬件触发的最大轮询次数，TIM1 停计数时仍能退出。 */
+#define SC_PWM_START_GUARD_TICKS 48UL /* 首次开放两路 MOE 前，为寄存器写入额外保留的计数。 */
 #define SC_POWER_PWM_PERIOD_TICKS (SC_TIMER_CLOCK_HZ / SC_POWER_PWM_FREQUENCY_HZ)
 #define SC_POWER_PWM_MAX_WINDOW_NS (1000000000ULL * SC_POWER_PWM_MAX_DUTY_PERMILLE / SC_POWER_PWM_FREQUENCY_HZ / 1000UL)
 #if SC_LOAD_CAPABLE_PULSES != 0
@@ -75,7 +77,7 @@
 #define SC_REVERSE_CURRENT_CONFIRM_MS 5UL /* 平均反向电流连续超限确认时间，避免单点噪声误停。 */
 #define SC_REVERSE_CURRENT_CONFIRM_TICKS ((SC_CONTROL_FREQUENCY_HZ * SC_REVERSE_CURRENT_CONFIRM_MS + 999UL) / 1000UL) /* 确认控制周期数，向上取整。 */
 #ifndef SC_REVERSE_CURRENT_PROTECTION_ENABLE
-#define SC_REVERSE_CURRENT_PROTECTION_ENABLE 0 /* 0=反向电流只累计诊断计数，不锁存停机；1=恢复 fault 8 停机。 */
+#define SC_REVERSE_CURRENT_PROTECTION_ENABLE 1 /* 连续反向读数触发 fault 8，按故障恢复流程重试。 */
 #endif
 #define SC_OUTPUT_REGULATION_MARGIN_V 0.0f /* 输出闭环参考上限相对目标值的余量；0 表示按目标电压进入恒压调节。 */
 #define SC_OUTPUT_OVERVOLTAGE_V 23.0f /* 输出过压检测阈值；当前分压量程接近此值，触发计数会限制在 ADC 轨边界。 */
@@ -84,8 +86,30 @@
 #define SC_OVERVOLTAGE_RECOVERY_V (SC_OUTPUT_OVERVOLTAGE_V - SC_OVERVOLTAGE_RECOVERY_MARGIN_V) /* 过压恢复电压阈值。 */
 #define SC_VOLTAGE_KP 0.25f /* 输出电压 PI 比例增益，作用于总占空比修正。 */
 #define SC_VOLTAGE_KI_PER_S 2.0f /* 输出电压 PI 积分增益，单位 1/s。 */
-#define SC_CURRENT_KP 0.5f /* 输入电流比例增益。 */
-#define SC_CURRENT_KI_PER_S 10.0f /* 输入电流积分增益，单位 1/s。 */
+#define SC_CURRENT_KP 0.00035f /* 增量 PI 对输入电流变化的反馈，占空比/A。 */
+#define SC_CURRENT_KI_PER_S 0.20f /* 每安培误差每秒累加的占空比。 */
+#define SC_CURRENT_DUTY_RISE_PER_S 1.5f /* 每毫秒最多增加 0.15 个百分点。 */
+#define SC_CURRENT_DUTY_FALL_PER_S 6.0f /* 正常调节每毫秒最多回退 0.6 个百分点，硬保护直接关断。 */
+#define SC_CURRENT_PEAK_RELEASE_A_PER_S 5.0f /* 峰均差预留量的释放速率，单位 A/s。 */
+#define SC_CURRENT_PEAK_MARGIN_RATIO 0.10f /* 峰均差额外预留上限占基础目标的比例，单点保护独立生效。 */
+#define SC_LOW_VOLTAGE_RAMP_RATIO 0.6f /* 输出从零到输入电压，斜率和占空比增速从此比例恢复到 1。 */
+#define SC_BOOST_RAMP_START_V 16.0f /* 开始按电流余量加速的输出电压。 */
+#define SC_BOOST_RAMP_FULL_V 18.0f /* 达到最高参考斜率的输出电压。 */
+#define SC_BOOST_RAMP_MAX_V_PER_S 2.0f /* 输入电流有余量时的参考斜率上限。 */
+#define SC_BOOST_RAMP_TAPER_V 0.5f /* 接近恒压目标时逐步撤销加速的电压区间。 */
+#define SC_RAMP_CURRENT_BAND_A 0.5f /* 剩余电流低于此值时逐步减缓参考推进。 */
+#define SC_DISCHARGE_WINDOW_MS 10UL /* 滤波输出电压的差分窗口，单位 ms。 */
+#define SC_DISCHARGE_DEADBAND_V_PER_S 0.5f /* 忽略此速度以内的压降。 */
+#define SC_DISCHARGE_LEAD_MS 12.0f /* 按下降速度预估未来压降，设为 0 关闭补偿。 */
+#define SC_START_CAPTURE_MS 100UL /* 记录进入运行后此时间内的最小毫秒平均电流。 */
+#define SC_BANK_CELL_F 200.0f /* 单体标称电容量，单位 F。 */
+#define SC_BANK_SERIES_COUNT 9UL /* 单串电容组串联节数。 */
+#define SC_BANK_ENERGY_WINDOW_MS 500UL /* 电容储能变化的平均功率统计窗口。 */
+#if SC_BANK_SERIES_COUNT == 0 || SC_BANK_ENERGY_WINDOW_MS == 0
+#error Invalid capacitor bank configuration
+#endif
+#define SC_DISCHARGE_MAX_DUTY 0.005f /* 额外电压环请求最多增加 0.5 个百分点。 */
+#define SC_DISCHARGE_TICKS ((SC_DISCHARGE_WINDOW_MS * SC_CONTROL_FREQUENCY_HZ + 999UL) / 1000UL)
 #define SC_RAMP_TRACKING_WINDOW_V 0.1f /* 输出跟踪参考值的允许窗口。 */
 #define SC_MEASUREMENT_FILTER_ALPHA 0.2f /* 测量一阶滤波系数，范围 0 到 1。 */
 #define SC_STARTUP_SETTLE_MS 100UL /* ADC 启动自检前的模拟电路稳定等待时间。 */
@@ -108,6 +132,9 @@
 #define SC_ADC_RAIL_MARGIN_COUNTS 5UL /* ADC 接近满量程或零点时的异常余量。 */
 #define SC_INPUT_DROP_THRESHOLD_V 1.0f /* 相邻控制周期输入电压突降超过此值即触发掉电事件。 */
 #define SC_INPUT_RECOVERY_DELAY_MS 500UL /* 输入恢复到允许范围并连续稳定此时间后自动重启。 */
+#define SC_INPUT_RECOVERY_MARGIN_V 0.2f /* 输入异常恢复需进入 8.7～13.3 V，避免在工作边界反复重启。 */
+#define SC_FAULT_RESTART_DELAY_MS 2000UL /* ADC、采样超时、校准、定时等故障关断后等待，再复位重做初始化与校准。 */
+#define SC_SUPPLY_RECOVERY_DELAY_MS 500UL /* PVD 恢复正常后连续等待此时间，再允许故障复位重试。 */
 
 #define SC_CAN_ENABLE 1 /* 1=启动 CAN，周期上报状态并发送急停事件。 */
 #define SC_CAN_REPORT_IDENTIFIER 0x000UL /* 正常/急停统一标准帧 ID；总线中不要由其他发送节点复用。 */
@@ -134,7 +161,6 @@
 #define SC_CONTROLLER_FRACTION_MIN 0.0f /* 脉冲请求下限。 */
 #define SC_CONTROLLER_FRACTION_MAX 1.0f /* 正式模式脉冲请求上限。 */
 #define SC_VOLTAGE_INTEGRAL_INITIAL 0.0f /* 电压积分器初值。 */
-#define SC_CURRENT_INTEGRAL_INITIAL (SC_POWER_PWM_MAX_DUTY_PERMILLE / 1000.0f) /* 电流环初始允许总占空比，取最大占空比。 */
 #define SC_PULSE_REQUEST_SCALE 65536.0f /* 浮点脉冲请求转换为 16 位累加器的比例。 */
 #define SC_PULSE_ACCUMULATOR_THRESHOLD 65536UL /* 脉冲累加器溢出阈值。 */
 
@@ -163,6 +189,17 @@
 #define SC_PWM_DEADTIME_DTG 85UL /* 高低侧死区寄存器值。 */
 #define SC_ADC_SAMPLE_FREQUENCY_HZ SC_PWM_FREQUENCY_HZ /* ADC 注入采样频率。 */
 #define SC_CONTROL_FREQUENCY_HZ 1000UL /* 电压/电流控制环频率。 */
+#define SC_ADC_PHASE_SWEEP_ENABLE SC_HARDWARE_PWM_ENABLE /* 交替使用长短采样周期，降低固定相位采样偏差。 */
+#define SC_ADC_HALF_SAMPLES (SC_ADC_SAMPLE_FREQUENCY_HZ / SC_CONTROL_FREQUENCY_HZ / 2UL)
+#define SC_ADC_PERIOD_TICKS (SC_TIMER_CLOCK_HZ / SC_ADC_SAMPLE_FREQUENCY_HZ)
+#if SC_ADC_PHASE_SWEEP_ENABLE
+#if SC_ADC_HALF_SAMPLES < 50 || SC_ADC_HALF_SAMPLES * 2UL * SC_CONTROL_FREQUENCY_HZ != SC_ADC_SAMPLE_FREQUENCY_HZ || SC_POWER_PWM_PERIOD_TICKS % SC_ADC_HALF_SAMPLES != 0 || SC_POWER_PWM_FREQUENCY_HZ != SC_ADC_SAMPLE_FREQUENCY_HZ
+#error Invalid ADC phase sweep timing
+#endif
+#define SC_ADC_PHASE_STEP_TICKS (SC_POWER_PWM_PERIOD_TICKS / SC_ADC_HALF_SAMPLES)
+#else
+#define SC_ADC_PHASE_STEP_TICKS 0UL
+#endif
 
 #define SC_ADC_REFERENCE_V 3.3f /* ADC 使用的 VREF+ 标称电压。 */
 #define SC_ADC_FULL_SCALE 4095UL /* 12 位 ADC 满量程码。 */
@@ -238,6 +275,10 @@
 
 #if SC_POWER_PWM_MIN_WINDOW_NS >= SC_POWER_PWM_MAX_WINDOW_NS || SC_POWER_PWM_MIN_WINDOW_NS <= SC_PWM_DEADTIME_DTG * 1000000000ULL / SC_TIMER_CLOCK_HZ
 #error Hardware PWM minimum must exceed timer deadtime and remain below maximum
+#endif
+
+#if SC_PWM_SYNC_POLL_LIMIT < 1 || SC_PWM_SYNC_POLL_LIMIT > 32 || SC_PWM_START_GUARD_TICKS < 48 || (SC_PWM_START_GUARD_TICKS + SC_PWM_DEADTIME_DTG) >= SC_POWER_PWM_MIN_WINDOW_NS * SC_TIMER_CLOCK_HZ / 1000000000ULL
+#error Invalid PWM startup timing
 #endif
 
 #if SC_POWER_PWM_UPDATE_GUARD_NS < 500 || SC_POWER_PWM_UPDATE_GUARD_NS * 2ULL * SC_POWER_PWM_FREQUENCY_HZ >= 1000000000ULL

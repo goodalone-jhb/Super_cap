@@ -19,15 +19,55 @@ void SC_ControllerReset(SC_Controller *controller, float output_v)
     controller->reference_v = SC_Clamp(output_v, SC_CONTROLLER_OUTPUT_MIN_V,
         SC_OUTPUT_TARGET_VOLTAGE_V - SC_OUTPUT_REGULATION_MARGIN_V);
     controller->voltage_integral = SC_VOLTAGE_INTEGRAL_INITIAL;
-    controller->current_integral = SC_CURRENT_INTEGRAL_INITIAL;
+    controller->previous_input_a = 0.0f;
+    controller->peak_margin_a = 0.0f;
+    controller->current_target_a = SC_INPUT_CURRENT_LIMIT_A - SC_CURRENT_HEADROOM_A;
+    controller->ramp_v_per_s = 0.0f;
+    controller->initialized = 0UL;
+    controller->history_index = 0UL;
+    controller->history_count = 0UL;
+    controller->discharge_v_per_s = 0.0f;
+    controller->discharge_duty = 0.0f;
     controller->pulse_fraction = SC_CONTROLLER_FRACTION_MIN;
     controller->current_limited = 0UL;
 }
 
-void SC_ControllerStep(SC_Controller *controller, const SC_Measurement *measurement)
+#if SC_BENCH_VOLTAGE_ONLY_TEST == 0
+static void SC_UpdateDischarge(SC_Controller *controller, float output_v, float current_error)
+{
+    const uint32_t index = controller->history_index;
+    controller->discharge_duty = 0.0f;
+    if (controller->history_count < SC_DISCHARGE_TICKS)
+    {
+        controller->history_count++;
+    }
+    else
+    {
+        const uint32_t previous = (index == 0UL) ? SC_DISCHARGE_TICKS - 1UL : index - 1UL;
+        const float drop = controller->voltage_history[index] - output_v;
+        controller->discharge_v_per_s = drop > 0.0f ?
+            drop * ((float)SC_CONTROL_FREQUENCY_HZ / SC_DISCHARGE_TICKS) : 0.0f;
+        if ((output_v < controller->reference_v) &&
+            (output_v < controller->voltage_history[previous]) && (current_error > 0.0f))
+        {
+            const float speed = controller->discharge_v_per_s - SC_DISCHARGE_DEADBAND_V_PER_S;
+            controller->discharge_duty = SC_Clamp(speed * SC_DISCHARGE_LEAD_MS *
+                0.001f * SC_VOLTAGE_KP, 0.0f, SC_DISCHARGE_MAX_DUTY) *
+                SC_Clamp(current_error / SC_RAMP_CURRENT_BAND_A, 0.0f, 1.0f);
+        }
+    }
+    controller->voltage_history[index] = output_v;
+    controller->history_index = (index + 1UL) % SC_DISCHARGE_TICKS;
+}
+#endif
+
+void SC_ControllerStep(SC_Controller *controller, const SC_Measurement *measurement,
+    float average_a, float peak_a)
 {
     const float step_s = 1.0f / (float)SC_CONTROL_FREQUENCY_HZ;
 #if SC_BENCH_VOLTAGE_ONLY_TEST != 0
+    (void)average_a;
+    (void)peak_a;
     const float output_target = SC_OUTPUT_TARGET_VOLTAGE_V - SC_OUTPUT_REGULATION_MARGIN_V;
     float voltage_error;
     float candidate_integral;
@@ -49,66 +89,74 @@ void SC_ControllerStep(SC_Controller *controller, const SC_Measurement *measurem
     controller->pulse_fraction = voltage_request;
     return;
 #else
-    const float current_target = SC_INPUT_CURRENT_LIMIT_A - SC_CURRENT_HEADROOM_A;
     const float output_target = SC_OUTPUT_TARGET_VOLTAGE_V - SC_OUTPUT_REGULATION_MARGIN_V;
     const float maximum_duty = (float)SC_POWER_PWM_MAX_DUTY_PERMILLE / 1000.0f;
-    const float current_error = current_target - measurement->input_a;
-    float feedforward_duty;
-    float correction_limit;
-    float voltage_error;
-    float candidate_integral;
-    float voltage_request;
-    float current_request;
+    const float input_v = SC_Clamp(measurement->input_v, SC_INPUT_MIN_VOLTAGE_V,
+        SC_INPUT_MAX_VOLTAGE_V);
+    const float output_v = measurement->output_v;
+    const float low_scale = SC_LOW_VOLTAGE_RAMP_RATIO + (1.0f - SC_LOW_VOLTAGE_RAMP_RATIO) *
+        SC_Clamp(output_v / input_v, 0.0f, 1.0f);
+    const float boost = SC_Clamp((output_v - SC_BOOST_RAMP_START_V) /
+        (SC_BOOST_RAMP_FULL_V - SC_BOOST_RAMP_START_V), 0.0f, 1.0f) *
+        SC_Clamp((output_target - output_v) / SC_BOOST_RAMP_TAPER_V, 0.0f, 1.0f);
+    const float base_target = SC_INPUT_CURRENT_LIMIT_A - SC_CURRENT_HEADROOM_A;
+    const float ripple = SC_Clamp(peak_a - average_a, 0.0f,
+        base_target * SC_CURRENT_PEAK_MARGIN_RATIO);
+    controller->peak_margin_a = SC_Clamp(controller->peak_margin_a -
+        SC_CURRENT_PEAK_RELEASE_A_PER_S * step_s, ripple, base_target);
+    controller->current_target_a = base_target - controller->peak_margin_a;
+    const float current_error = controller->current_target_a - average_a;
 
-    controller->current_limited = (measurement->input_a >= current_target) ? 1UL : 0UL;
-    if ((controller->current_limited == 0UL) &&
-        (measurement->output_v >= controller->reference_v - SC_RAMP_TRACKING_WINDOW_V))
+    controller->ramp_v_per_s = 0.0f;
+    if ((controller->reference_v < output_target) &&
+        (output_v >= controller->reference_v - SC_RAMP_TRACKING_WINDOW_V))
     {
+        float ramp = SC_OUTPUT_RAMP_V_PER_S * low_scale +
+            (SC_BOOST_RAMP_MAX_V_PER_S - SC_OUTPUT_RAMP_V_PER_S) * boost;
+        const float band = SC_Clamp(SC_RAMP_CURRENT_BAND_A, 0.0f, base_target);
+        controller->ramp_v_per_s = ramp * SC_Clamp(current_error / band, 0.0f, 1.0f);
         controller->reference_v = SC_Clamp(controller->reference_v +
-            SC_OUTPUT_RAMP_V_PER_S * step_s, SC_CONTROLLER_OUTPUT_MIN_V, output_target);
+            controller->ramp_v_per_s * step_s, SC_CONTROLLER_OUTPUT_MIN_V, output_target);
     }
 
-    controller->current_integral = SC_Clamp(controller->current_integral +
-        SC_CURRENT_KI_PER_S * current_error * step_s,
-        SC_CONTROLLER_FRACTION_MIN, maximum_duty);
-    current_request = SC_Clamp(controller->current_integral +
-        SC_CURRENT_KP * current_error, SC_CONTROLLER_FRACTION_MIN,
-        maximum_duty);
-    feedforward_duty = (measurement->input_v > 0.0f) ?
-        controller->reference_v / (measurement->input_v + controller->reference_v) :
-        maximum_duty;
-    feedforward_duty = SC_Clamp(feedforward_duty, SC_CONTROLLER_FRACTION_MIN,
-        maximum_duty);
-    correction_limit = (float)SC_POWER_PWM_MAX_CORRECTION_PERMILLE / 1000.0f;
-    if (correction_limit > maximum_duty - feedforward_duty)
+    if (controller->initialized == 0UL)
     {
-        correction_limit = maximum_duty - feedforward_duty;
+        controller->previous_input_a = average_a;
+        controller->pulse_fraction = SC_Clamp(output_v / (input_v + output_v),
+            SC_CONTROLLER_FRACTION_MIN, maximum_duty);
+        controller->initialized = 1UL;
     }
-    voltage_error = controller->reference_v - measurement->output_v;
-    candidate_integral = SC_Clamp(controller->voltage_integral +
-        SC_VOLTAGE_KI_PER_S * voltage_error * step_s,
-        -feedforward_duty, correction_limit);
-    voltage_request = SC_Clamp(feedforward_duty + SC_VOLTAGE_KP * voltage_error +
-        candidate_integral, SC_CONTROLLER_FRACTION_MIN, maximum_duty);
+    const float delta = SC_CURRENT_KI_PER_S * step_s * current_error -
+        SC_CURRENT_KP * (average_a - controller->previous_input_a);
+    controller->previous_input_a = average_a;
+    const float current_request = SC_Clamp(controller->pulse_fraction +
+        SC_Clamp(delta, -SC_CURRENT_DUTY_FALL_PER_S * step_s,
+            SC_CURRENT_DUTY_RISE_PER_S * low_scale * step_s), 0.0f, maximum_duty);
 
-    if ((voltage_request <= current_request) || (voltage_error < 0.0f))
+    const float feedforward = SC_Clamp(controller->reference_v /
+        (input_v + controller->reference_v), 0.0f, maximum_duty);
+    const float voltage_error = controller->reference_v - output_v;
+    const float correction_limit = SC_Clamp(
+        (float)SC_POWER_PWM_MAX_CORRECTION_PERMILLE / 1000.0f, 0.0f, maximum_duty - feedforward);
+    const float candidate = SC_Clamp(controller->voltage_integral +
+        SC_VOLTAGE_KI_PER_S * voltage_error * step_s, -feedforward, correction_limit);
+    SC_UpdateDischarge(controller, output_v, average_a >= 0.0f ? current_error : 0.0f);
+    const float base_duty = feedforward + SC_VOLTAGE_KP * voltage_error +
+        controller->discharge_duty;
+    if ((base_duty + candidate <= current_request) || (voltage_error < 0.0f))
     {
-        controller->voltage_integral = candidate_integral;
+        controller->voltage_integral = candidate;
     }
-    else
+    const float voltage_request = SC_Clamp(base_duty + controller->voltage_integral,
+        0.0f, maximum_duty);
+    controller->current_limited = ((current_error <= 0.0f) ||
+        (voltage_request > current_request)) ? 1UL : 0UL;
+    controller->pulse_fraction = SC_Clamp(voltage_request, 0.0f, current_request);
+    if (peak_a >= SC_INPUT_CURRENT_LIMIT_A || average_a >= SC_INPUT_CURRENT_LIMIT_A)
     {
-        controller->voltage_integral = SC_Clamp(current_request -
-            feedforward_duty - SC_VOLTAGE_KP * voltage_error, -feedforward_duty,
-            correction_limit);
+        controller->pulse_fraction = 0.0f;
+        controller->current_limited = 1UL;
     }
-
-    voltage_request = SC_Clamp(feedforward_duty + SC_VOLTAGE_KP * voltage_error +
-        controller->voltage_integral, SC_CONTROLLER_FRACTION_MIN, current_request);
-    if (measurement->input_a >= SC_INPUT_CURRENT_LIMIT_A)
-    {
-        voltage_request = SC_CONTROLLER_FRACTION_MIN;
-    }
-    controller->pulse_fraction = voltage_request;
 #endif
 }
 

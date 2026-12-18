@@ -1,0 +1,32 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>输出 Boost · 四层板复核</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5f1;color:#142d36;font:16px/1.75 "Microsoft YaHei",sans-serif}main{max-width:1220px;margin:auto;padding:28px 4vw 64px}header{border-top:5px solid #007e70;padding:20px 0}small{letter-spacing:1.8px;font:600 12px/1.5 Consolas,monospace;color:#14776c}h1{font-size:clamp(25px,3.4vw,42px);letter-spacing:-1.2px;margin:5px 0 0}h2{font-size:21px;margin:25px 0 8px}p{margin:7px 0 14px}nav{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:12px}button{background:white;border:1px solid #b1c7c7;padding:9px 15px;border-radius:4px;font:inherit;cursor:pointer;color:inherit}button[aria-pressed=true]{background:#163e4a;color:#fff}figure{margin:0}#frame{background:#061d2c;position:relative;line-height:0;border-radius:5px;overflow:hidden}img{width:100%;height:auto}#frame svg{position:absolute;inset:0;width:100%;height:100%;display:none;pointer-events:none}figcaption{font-size:14px;color:#365b61;margin:10px 0}aside{background:#fff3db;border-left:4px solid #ce7916;padding:12px 20px;margin:18px 0;color:#6e400d}table{width:100%;border-collapse:collapse}td{border-bottom:1px solid #c8d4d3;padding:8px 5px;vertical-align:top}td:first-child{font-weight:600;min-width:105px}footer{font-size:13px;color:#517073;margin-top:26px}@media print{nav{display:none}h2{break-after:avoid}tr,figure{break-inside:avoid}}
+</style><main>
+<header><small>SUPER_CAPACITOR　 /　 PCB 04L　 /　 ENGINEERING REVIEW</small><h1>输出 Boost　双路功率板</h1>99.9998 × 79.9846 mm　·　1.60 mm　·　2 / 1 / 1 / 2 oz　·　135 个元件　·　68 个网络</header>
+<nav id="nav"></nav><figure><div id="frame"><a id="full" href="01-Top.png" target="_blank"><img id="plot" src="01-Top.png" alt="输出 Boost 俯视图"></a>
+<svg id="wind" viewBox="0 0 1500 1200" aria-label="从图下方进风，中央主风道向上，左右分流到电感"><defs><marker id="arrow" markerWidth="5" markerHeight="5" refX="3.5" refY="2.5" orient="auto"><path d="M0 0 L5 2.5 0 5 Z" fill="#8afbe5"/></marker></defs>
+<path fill="#5affde" opacity=".13" d="M480 1200V420H1020V1200Z"/>
+<g fill="none" stroke="#8afbe5" stroke-width="13" marker-end="url(#arrow)"><path d="M604 1180V412"/><path d="M900 1180V412"/><path d="M750 1180V315"/><path d="M407 1180 Q285 1080 275 900V721"/><path d="M1093 1180 Q1215 1080 1225 900V721"/></g>
+<g font-size="29" fill="#fff" font-weight="bold"><rect x="555" y="1087" width="390" height="63" rx="7" fill="#003e49"/><text x="750" y="1128" text-anchor="middle">外接风扇 · 主送风约 32 mm</text></g></svg></div><figcaption id="cap"></figcaption></figure>
+<aside><b>电流边界：</b>按每路电感 30 A 连续、60 A 峰值规划。两路同时连续时，共用 12V0 输入约 60 A，峰值同时出现可达 120 A。CN1 是单只 XT60PW-M，工程资料未证明可在此工况长期工作。输出 U2 的项目物料名称标有 30 A，应按实际升压比、效率及负载核对。上锡不计入保证载流量。</aside>
+<h2>风道与装配</h2>
+<p>以顶视图左下为原点。外接风扇从 AIR FLOW 长边朝 H1、H2 吹，中心线 x ≈ 50 mm。两电感内侧边界之间净宽约 36.8 mm，建议中央出风口取 x = 34–66 mm，覆盖 Q7/Q8、Q1/Q2，沿 U3、U17 上方排出。两侧分流扫过电感绕组。风罩跨越高件时建议板面以上留 25 mm，并按实物及装配公差复核；底面为驱动器和电容留出通风间隙。风扇固定在机壳或外置支架上，板上没有新增安装孔。</p>
+<p><b>FAN1：</b>1 脚接 VOUT，2 脚接 GND，连接器资料为 2 A。先核对风扇允许的全电压范围、启动电流以及停机后的散热需求。若风扇额定电压不匹配，使用独立稳压供电。</p>
+<table><tr><td>左 / 右接口</td><td>左侧 CN1 输入（2 正、1 地）和 FDCAN1，右侧 U2 输出（3 正、4 地）。顶面 H1、H2 与 FAN1 直插，SW1、SW2 顶拨。线束应避开进风边。</td></tr>
+<tr><td>同面净距</td><td>按封装非文字丝印与焊盘外包框估算，最小约 0.46 mm（C10 / C32）。C70 / U2 约 0.56 mm，CN1 / D1 约 0.62 mm，FAN1 / SW1 约 0.71 mm，C67 / U16 与 C69 / U15 均约 0.69 mm。未发现同面外包框相交。</td></tr>
+<tr><td>模型缺项</td><td>C1、U6、U7 无关联 3D 模型。C1 按 Ø10 × 20 mm 复核，与 U2 外包框净距约 2.88 mm。底面 U6、U7 按 SOIC 封装及焊盘检查，最近的 C8、C12 约 1.21 mm。未验证机壳、插头拔插包络和实物公差。</td></tr></table>
+<h2>铜层与制造图复核</h2>
+<table><tr><td>电力路径</td><td>外层各约 70 µm，内层各约 35 µm。L2 为连续地参考层，无信号走线。L3 分配 12V0、VOUT、10V、3V3，另有局部信号。两路输出先分别经过霍尔传感器，再合流到 U2。SW2 通过底层局部铜桥及孔阵分流。</td></tr>
+<tr><td>通孔及铺铜</td><td>23 个铜区全部重铺。340 个通孔过孔，其中孔径 0.4064 mm / 外径 0.8636 mm 共 186 个，孔径 0.3048 mm / 外径 0.635 mm 共 154 个。GND 116 个、12V0 68 个、VOUT 47 个。实际孔壁铜厚需向板厂确认。</td></tr>
+<tr><td>手工上锡</td><td>顶面 1 处、底面 20 处，均为阻焊开口，覆盖输入与输出母线。图中长条金色部分为开窗。开口未延伸到开关节点，避开通孔和同面元件。上锡后检查焊珠、桥连和底壳绝缘。</td></tr>
+<tr><td>电气连通</td><td>EDA 2 oz 线宽与安全间距默认规则下 DRC 0 项、未布线 0。另按 Gerber 铜面及钻孔重建连通关系，401 个焊盘均有对应铜面，未发现断开或异网短接。飞针表还给空网络引脚分配了占位网络，工程实际网络数以 EDA 的 68 为准。</td></tr>
+<tr><td>几何检查</td><td>制造图估算异网铜间距最小值：L1 0.206、L2 0.210、L3 0.210、L4 0.203 mm。过孔孔缘到阻焊开口最小约 0.112 mm。丝印与开窗未见相交，但 U1 原封装线条局部距阻焊开口仅约 0.01 mm，板厂可能裁切该处丝印。</td></tr></table>
+<h2>通电前的确认项</h2>
+<p>两只 MTP2920-2R2MC 的工程额定值均为 30 A，100 A 是饱和指标。核对纹波引起的 RMS 电流、允许的 60 A 峰值时长及重复率。C1 资料为 470 µF / 50 V、100 kHz 时纹波电流 1.56 A，需核对并联电容分流与输出过冲。U12 的 5 脚和裸露焊盘 9 在工程中为空网络，应对照具体芯片版本确认。</p>
+<p>先核实连接器、线束和保险额定值，再做限流单路、双路阶梯加载。测 CN1 至两只电感的压降、两路电流差、MOS 管 VGS/VDS 波形、C1 纹波及端子、过孔阵、磁件温升。风扇工作与失风保护均需验证。本次完成的是 PCB 几何及电气连通复核，未进行样板满载、EMI 或温升试验。</p>
+<footer>数据来源：Super_capacitor / 输出Boost 工程、EDA API 回读、Gerber 与钻孔文件。丝印及铜图为便于查看的着色复绘，孔位图形仅作示意。原理图保持原样。工程快照是 EDA 文档源文本，不是完整工程包。</footer></main>
+<script>
+const pages=[['顶面','01-Top','顶视图 · 左侧输入，右侧输出。金色为焊盘与开窗，白色为丝印。'],['底面','02-Bottom','底视图 · 从焊接面看，左右与顶视图相反。检查长条开窗及驱动器位置。'],['风道','01-Top','示意箭头表示外接风扇送风方向，非流场仿真。'],['内层 L2','03-GND','顶视方向 · 青绿色为地参考面。'],['内层 L3','04-Power','顶视方向 · 橙色 12V0，红色 VOUT，绿色 10V，蓝色 3V3。'],['3D 装配','05-Assembly','嘉立创 EDA 预览截图 · C1 未加载模型，它的位置并非可用空间。'],['编辑器','06-EDA','嘉立创 EDA 顶面截图 · 仅显示顶层、顶面丝印、板框及通孔等层。']];
+function show(i){let [name,img,cap]=pages[i];document.getElementById('full').href=document.getElementById('plot').src=img+'.png';document.getElementById('plot').alt=name;document.getElementById('wind').style.display=i===2?'block':'none';document.getElementById('cap').textContent=cap+'　点击图片查看原图。';document.querySelectorAll('button').forEach((v,j)=>v.setAttribute('aria-pressed',String(i===j)))}
+pages.forEach(([name],i)=>{const b=document.createElement('button');b.textContent=name;b.onclick=()=>show(i);document.getElementById('nav').append(b)});show(0)
+</script></html>

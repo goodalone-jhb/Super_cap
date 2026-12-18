@@ -81,6 +81,30 @@ typedef struct
     uint32_t pwm_update_count; /* 连续模式 CCR 成对更新次数；pulse_count 此模式只记录启动次数。 */
     uint32_t pwm_update_deferred; /* 距更新边界过近，CCR 写入推迟到下一 ADC 中断的次数。 */
     uint32_t adc_sync_partial_events; /* ADC1/ADC2 注入序列分先后完成的次数；等待两路齐备后再处理。 */
+    uint32_t current_limit_raw_events; /* 原始 ADC 触发暂停次数，只统计每次暂停的入口。 */
+    uint32_t current_limit_average_events; /* 1 ms 平均电流触发暂停次数。 */
+    uint32_t current_limit_last_raw; /* 最近原始触发点的 ADC 电流码。 */
+    uint32_t current_limit_threshold_raw; /* 本次零点校准推导的 30 A 阈值码。 */
+    float current_limit_last_filtered_a; /* 最近暂停入口处的滤波电流，非瞬时峰值。 */
+    uint32_t fault_restart_count; /* 本次连续软件故障恢复序列中的复位次数。 */
+    uint32_t previous_fault; /* 最近一次自动复位的故障原因。 */
+    float control_average_a;
+    float control_peak_a;
+    float current_target_a;
+    float ramp_v_per_s;
+    float discharge_v_per_s;
+    float discharge_duty;
+    float before_power_a;
+    float before_pwm_a;
+    float start_min_a;
+    float bank_slope_v_per_s;
+    float bank_net_w;
+    float measured_input_w;
+    uint32_t bank_window_count;
+    uint32_t pwm_sync_fault; /* 1=从机启动超时，2=错过首窗口，3=运行中失步。 */
+    uint32_t pwm_sync_polls;
+    uint32_t pwm_sync_tim1_cnt;
+    uint32_t pwm_sync_tim8_cnt;
 } SC_Status;
 
 extern volatile SC_Status g_supercap_status;
@@ -122,6 +146,7 @@ typedef struct
 extern volatile SC_ADCDiagnostic g_supercap_adc_diagnostic;
 
 void SuperCap_Init(void);
+void SuperCap_Boot(void);
 void SuperCap_Process(void);
 void SuperCap_SafetyTick(void);
 void SuperCap_EmergencyStop(SC_Fault fault);
