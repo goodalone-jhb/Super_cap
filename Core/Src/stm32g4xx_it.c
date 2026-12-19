@@ -226,10 +226,8 @@ void PVD_PVM_IRQHandler(void)
 void ADC1_2_IRQHandler(void)
 {
   /* USER CODE BEGIN ADC1_2_IRQn 0 */
-  if (SuperCap_ADCInterrupt() != 0UL)
-  {
-    return;
-  }
+  (void)SuperCap_ADCInterrupt();
+  return;
 
   /* USER CODE END ADC1_2_IRQn 0 */
   HAL_ADC_IRQHandler(&hadc1);
@@ -237,6 +235,21 @@ void ADC1_2_IRQHandler(void)
   /* USER CODE BEGIN ADC1_2_IRQn 1 */
 
   /* USER CODE END ADC1_2_IRQn 1 */
+}
+
+/**
+  * @brief This function handles TIM7 global interrupt (1 kHz control tick).
+  */
+void TIM7_IRQHandler(void)
+{
+  /* USER CODE BEGIN TIM7_IRQn 0 */
+  if ((TIM7->SR & TIM_SR_UIF) != 0UL)
+  {
+    TIM7->SR = ~TIM_SR_UIF;
+    SuperCap_ControlTimerISR();
+  }
+  return;
+  /* USER CODE END TIM7_IRQn 0 */
 }
 
 /* USER CODE BEGIN 1 */

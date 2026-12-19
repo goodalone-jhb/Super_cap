@@ -108,6 +108,16 @@ typedef struct
     uint32_t bank_pause_events;
     uint32_t bank_paused_ms;
     uint32_t bank_max_duty_ms;
+    uint32_t adc_window_samples; /* 最近一个 1 ms 控制窗口实际取得的 ADC 样本数。 */
+    uint32_t adc_window_min_samples; /* 启动后观测到的最小窗口样本数。 */
+    uint32_t adc_window_max_samples; /* 启动后观测到的最大窗口样本数。 */
+    uint32_t adc_empty_windows; /* 没有新样本的控制窗口计数。 */
+    uint32_t adc_sample_gap_events; /* 相邻 ADC 中断间隔超过 1.5 个采样周期的次数。 */
+    uint32_t adc_max_sample_gap_cycles; /* 相邻 ADC 中断最大间隔（170 MHz 周期）。 */
+    uint32_t control_tick_count; /* TIM7 1 kHz 控制节拍累计次数。 */
+    uint32_t last_control_cycles; /* 最近一次控制节拍 ISR 执行周期数。 */
+    uint32_t max_control_cycles; /* 历史最大控制节拍 ISR 执行周期数。 */
+    uint32_t control_over_budget_count; /* 控制节拍 ISR 超过诊断预算的次数。 */
 } SC_Status;
 
 extern volatile SC_Status g_supercap_status;
@@ -148,6 +158,9 @@ typedef struct
     uint32_t zero_valid;
     uint32_t zero_updates;
     uint32_t zero_resets;
+    uint32_t calibration_phase; /* 0=等待 VREF+ 稳定，1=零点采样窗口。 */
+    uint32_t vref_stable_ms; /* 当前 VREF+ 稳定窗口累计毫秒数。 */
+    uint32_t zero_window_samples; /* 零点采样窗口已累计的有效 ADC 样本数。 */
 } SC_ADCDiagnostic;
 
 extern volatile SC_ADCDiagnostic g_supercap_adc_diagnostic;
@@ -158,5 +171,6 @@ void SuperCap_Process(void);
 void SuperCap_SafetyTick(void);
 void SuperCap_EmergencyStop(SC_Fault fault);
 uint32_t SuperCap_ADCInterrupt(void);
+void SuperCap_ControlTimerISR(void);
 
 #endif

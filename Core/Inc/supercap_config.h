@@ -30,7 +30,7 @@
 #define SC_HARDWARE_PWM_ENABLE SC_LOAD_CAPABLE_PULSES /* 1=四管对角连续 PWM；0=回退旧软件启动的 Q3/Q5 单脉冲。 */
 #endif
 #define SC_POWER_PWM_FREQUENCY_HZ 100000UL /* 连续功率 PWM 频率，与 ADC 采样和 1kHz 控制环分别配置。 */
-#define SC_POWER_PWM_MAX_DUTY_PERMILLE 750UL /* 两个对角换流状态的最大占空比 75%。 */
+#define SC_POWER_PWM_MAX_DUTY_PERMILLE 800UL /* 用户决定先试 800‰（GPT 要求先做硬件测量的前置条件未完成）。 */
 #define SC_POWER_PWM_MAX_CORRECTION_PERMILLE 150UL /* 电压 PI 相对理想前馈占空比的最大正向修正；负向可降至零占空比。 */
 #define SC_POWER_PWM_MIN_WINDOW_NS 1100UL /* 小于此窗口的请求禁发，由电压积分逐步提高请求；避免死区吞掉极窄脉冲。 */
 #define SC_POWER_PWM_UPDATE_GUARD_NS 1500UL /* CCR 成对写入前距周期边界的最小裕量，避免两路跨不同更新事件。 */
@@ -92,6 +92,18 @@
 #define SC_CURRENT_DUTY_FALL_PER_S 6.0f /* 正常调节每毫秒最多回退 0.6 个百分点，硬保护直接关断。 */
 #define SC_CURRENT_PEAK_RELEASE_A_PER_S 5.0f /* 峰均差预留量的释放速率，单位 A/s。 */
 #define SC_CURRENT_PEAK_MARGIN_RATIO 0.10f /* 峰均差额外预留上限占基础目标的比例，单点保护独立生效。 */
+#ifndef SC_CURRENT_PAUSE_DUTY_BACKOFF
+#define SC_CURRENT_PAUSE_DUTY_BACKOFF 0.020f /* 每次原始峰值暂停，在1kHz控制侧把内部占空比请求回退20‰；保留30A硬保护。 */
+#endif
+#ifndef SC_LOW_VOLTAGE_PEAK_LIMIT_A
+#define SC_LOW_VOLTAGE_PEAK_LIMIT_A 27.0f /* 低电压软峰值目标：距离30A原始保护留3A余量（台架起始值，待验证）。 */
+#endif
+#ifndef SC_LOW_VOLTAGE_PEAK_FADE_START_V
+#define SC_LOW_VOLTAGE_PEAK_FADE_START_V 18.0f /* 输出电压达到此值时软峰值目标完全退出，恢复原有目标。 */
+#endif
+#ifndef SC_LOW_VOLTAGE_PEAK_FADE_BAND_V
+#define SC_LOW_VOLTAGE_PEAK_FADE_BAND_V 2.0f /* 软峰值目标在(起始值-带宽)到起始值之间线性淡出；16V以下全量。 */
+#endif
 #define SC_LOW_VOLTAGE_RAMP_RATIO 0.6f /* 输出从零到输入电压，斜率和占空比增速从此比例恢复到 1。 */
 #define SC_BOOST_RAMP_START_V 16.0f /* 开始按电流余量加速的输出电压。 */
 #define SC_BOOST_RAMP_FULL_V 18.0f /* 达到最高参考斜率的输出电压。 */
@@ -109,7 +121,7 @@
 #define SC_ASSIST_SHADOW 1
 #define SC_ASSIST_ACTIVE 2
 #ifndef SC_ASSIST_MODE
-#define SC_ASSIST_MODE SC_ASSIST_SHADOW /* 0=原控制，1=旁路计算，2=新补偿参与调节。 */
+#define SC_ASSIST_MODE SC_ASSIST_ACTIVE /* 用户明确要求先实装原版新算法；GPT 修前建议先做 SHADOW 验证，本次按用户决定切 ACTIVE。 */
 #endif
 #define SC_ASSIST_ENABLED ((SC_ASSIST_MODE != SC_ASSIST_OFF) && (SC_PROFILE == SC_PROFILE_BATTERY_3S) && !SC_BENCH_VOLTAGE_ONLY_TEST)
 #define SC_ASSIST_APPLIED (SC_ASSIST_ENABLED && SC_ASSIST_MODE == SC_ASSIST_ACTIVE)
@@ -121,7 +133,7 @@
 #define SC_ASSIST_OBSERVER_ALPHA 0.06f /* 能量预测向端电压对应能量的校正比例。 */
 #define SC_ASSIST_STEP_V 0.15f /* 单窗口端电压突变超过此值时停止补偿并重新积累历史。 */
 #define SC_ASSIST_POWER_TOL_W 35.0f /* 净充电功率高于可用功率的容差。 */
-#define SC_ASSIST_RIPPLE_A 3.0f /* 峰均差达到此值时功率反馈权重为零。 */
+#define SC_ASSIST_RIPPLE_A 12.0f /* 实测电感峰均差约5.7～9.9A；先按12A验证SHADOW观测器，GPT复核。 */
 #define SC_ASSIST_MIN_V 12.0f /* 低压段不追加补偿。 */
 #define SC_ASSIST_CV_BAND_V 1.0f /* 接近恒压目标时逐渐退出补偿。 */
 #define SC_ASSIST_RECOVERY_S 10.0f /* 按能量缺口估算补能功率的时间尺度。 */
@@ -228,12 +240,21 @@
 #define SC_ISR_BUDGET_PERCENT 90UL /* 中断耗时统计门槛；100kHz 时为 9us，默认超过此值不触发停机。 */
 
 #define SC_TIMER_CLOCK_HZ 170000000UL /* 定时器时钟频率。 */
+#define SC_POWER_PWM_UPDATE_GUARD_TICKS ((SC_POWER_PWM_UPDATE_GUARD_NS * (SC_TIMER_CLOCK_HZ / 1000000UL) + 999UL) / 1000UL)
 #define SC_PWM_FREQUENCY_HZ 100000UL /* PWM 定时器基础频率。 */
 #define SC_PWM_PRESCALER 0UL /* PWM 定时器预分频值。 */
 #define SC_PWM_PERIOD_TICKS (SC_TIMER_CLOCK_HZ / SC_PWM_FREQUENCY_HZ - 1UL) /* PWM 周期。 */
 #define SC_PWM_DEADTIME_DTG 85UL /* 高低侧死区寄存器值。 */
 #define SC_ADC_SAMPLE_FREQUENCY_HZ SC_PWM_FREQUENCY_HZ /* ADC 注入采样频率。 */
 #define SC_CONTROL_FREQUENCY_HZ 1000UL /* 电压/电流控制环频率。 */
+#define SC_ADC_INJECTED_RANKS_ADC1 4UL /* 4 个注入 rank = PA0 成对 + VOPAMP1 成对，规避通道切换干扰。 */
+#define SC_ADC_INJECTED_RANKS_ADC2 2UL /* 2 个注入 rank = PA6 成对，读 JDR1、丢弃 JDR2。 */
+#define SC_ADC_START_DISCARD_WINDOWS 5UL /* 注入组启动或重启后丢弃的控制窗口数，覆盖软件 STOP 后的首转换异常。 */
+#define SC_ZERO_VREF_SAMPLE_MS 20UL /* 待机校准时 VREFINT 采样间隔；期间注入组停止，避免规则/注入混用。 */
+#define SC_CONTROL_TIMER_PRESCALER 169UL /* TIM7: 170 MHz / (169+1) = 1 MHz。 */
+#define SC_CONTROL_TIMER_PERIOD 999UL /* TIM7: 1 MHz / (999+1) = 1 kHz 控制节拍。 */
+#define SC_CONTROL_TIMER_PRIORITY 2UL /* 低于 ADC1_2(1)，高于 SysTick(15)。 */
+#define SC_CONTROL_BUDGET_PERCENT 50UL /* 控制中断耗时诊断门槛，占 1 ms 周期的百分比；仅统计。 */
 #define SC_ADC_PHASE_SWEEP_ENABLE SC_HARDWARE_PWM_ENABLE /* 交替使用长短采样周期，降低固定相位采样偏差。 */
 #define SC_ADC_HALF_SAMPLES (SC_ADC_SAMPLE_FREQUENCY_HZ / SC_CONTROL_FREQUENCY_HZ / 2UL)
 #define SC_ADC_PERIOD_TICKS (SC_TIMER_CLOCK_HZ / SC_ADC_SAMPLE_FREQUENCY_HZ)
@@ -372,6 +393,30 @@
 
 #if SC_CONTROL_FREQUENCY_HZ != 1000UL || SC_ZERO_CALIBRATION_SAMPLES % (SC_ADC_SAMPLE_FREQUENCY_HZ / SC_CONTROL_FREQUENCY_HZ) != 0
 #error Zero calibration requires whole 1 ms blocks
+#endif
+
+#if SC_ADC_INJECTED_RANKS_ADC1 != 4UL || SC_ADC_INJECTED_RANKS_ADC2 != 2UL
+#error This refactor expects 4 injected ranks on ADC1 and 2 on ADC2 (paired-channel errata workaround)
+#endif
+
+#if SC_ZERO_VREF_SAMPLE_MS < 1UL || SC_ZERO_VREF_SAMPLE_MS > SC_ZERO_SETTLE_MS
+#error Invalid VREF sample interval
+#endif
+
+#if SC_CONTROL_TIMER_PRESCALER > 65535UL || SC_CONTROL_TIMER_PERIOD > 65535UL || SC_CONTROL_TIMER_PERIOD < 1UL
+#error Invalid control timer divider
+#endif
+
+#if SC_CONTROL_BUDGET_PERCENT < 1UL || SC_CONTROL_BUDGET_PERCENT > 95UL
+#error Invalid control ISR budget percent
+#endif
+
+#if (SC_ADC_INJECTED_RANKS_ADC1 * 60UL) >= (SC_TIMER_CLOCK_HZ / SC_ADC_SAMPLE_FREQUENCY_HZ / 4UL)
+#error ADC1 paired-channel injected sequence does not fit in one 100 kHz slot
+#endif
+
+#if (SC_ADC_INJECTED_RANKS_ADC2 * 60UL) >= (SC_TIMER_CLOCK_HZ / SC_ADC_SAMPLE_FREQUENCY_HZ / 4UL)
+#error ADC2 paired-channel injected sequence does not fit in one 100 kHz slot
 #endif
 
 #if SC_ZERO_VALIDATE_NOMINAL != 0 && SC_ZERO_VALIDATE_NOMINAL != 1

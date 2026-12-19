@@ -246,11 +246,19 @@ void SC_ControllerStep(SC_Controller *controller, const SC_Measurement *measurem
         (SC_BOOST_RAMP_FULL_V - SC_BOOST_RAMP_START_V), 0.0f, 1.0f) *
         SC_Clamp((output_target - output_v) / SC_BOOST_RAMP_TAPER_V, 0.0f, 1.0f);
     const float base_target = SC_INPUT_CURRENT_LIMIT_A - SC_CURRENT_HEADROOM_A;
-    const float ripple = SC_Clamp(peak_a - average_a, 0.0f,
+    const float measured_ripple = SC_Clamp(peak_a - average_a, 0.0f, base_target);
+    const float ripple = SC_Clamp(measured_ripple, 0.0f,
         base_target * SC_CURRENT_PEAK_MARGIN_RATIO);
     controller->peak_margin_a = SC_Clamp(controller->peak_margin_a -
         SC_CURRENT_PEAK_RELEASE_A_PER_S * step_s, ripple, base_target);
-    controller->current_target_a = base_target - controller->peak_margin_a;
+    const float old_target = base_target - controller->peak_margin_a;
+    const float low_voltage_weight = SC_Clamp(
+        (SC_LOW_VOLTAGE_PEAK_FADE_START_V - output_v) / SC_LOW_VOLTAGE_PEAK_FADE_BAND_V,
+        0.0f, 1.0f);
+    const float soft_target = SC_Clamp(
+        SC_LOW_VOLTAGE_PEAK_LIMIT_A - measured_ripple, 0.0f, base_target);
+    controller->current_target_a = (1.0f - low_voltage_weight) * old_target +
+        low_voltage_weight * soft_target;
     const float current_error = controller->current_target_a - average_a;
 
     controller->ramp_v_per_s = 0.0f;
